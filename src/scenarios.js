@@ -1,11 +1,17 @@
 import { boxConvex, wedgeConvex, prismConvex } from './physics.js';
 import { Car, AIDriver } from './car.js';
+import { MODELS } from './models.js';
 
 export const COLORS = {
-  player: '#38f6ff',
-  ai: ['#ff4fd8', '#ffb13d', '#8cff5a', '#b18cff', '#ff6b6b'],
-  parked: '#7f95c4',
+  ai: ['#d4232b', '#f0a01e', '#1f9e4a', '#7d45d0', '#e6e6e6'],
+  parked: ['#8b939c', '#c9c2b2', '#4f5a68', '#8c2f2f', '#2d3b55', '#d9d9d6', '#3f5f4a'],
 };
+export const MODEL_NAMES = ['sport', 'hatch', 'coupe'];
+export const PLAYER = { model: 'sport', color: '#1f6fff' };
+
+let parkedN = 0;
+const pickModel = (i) => MODELS[MODEL_NAMES[((i % 3) + 3) % 3]];
+const playerCar = (world, o = {}) => new Car(world, { color: PLAYER.color, model: MODELS[PLAYER.model], name: 'you', ...o });
 
 function boundary(world, half, h = 1.6) {
   world.addConvex(boxConvex(0, h, half + 1, half + 2, h, 1));
@@ -14,7 +20,7 @@ function boundary(world, half, h = 1.6) {
   world.addConvex(boxConvex(-half - 1, h, 0, 1, h, half));
 }
 
-const parked = (world, x, z, yaw, y = 0) => new Car(world, { x, z, y, yaw, color: COLORS.parked, parked: true, name: 'parked' });
+const parked = (world, x, z, yaw, y = 0) => { const i = parkedN++; return new Car(world, { x, z, y, yaw, color: COLORS.parked[i % COLORS.parked.length], model: pickModel(i), parked: true, name: 'parked' }); };
 
 export const SCENARIOS = [
   {
@@ -38,7 +44,7 @@ export const SCENARIOS = [
       // second ramp + landing pad of cars
       world.addConvex(wedgeConvex(60, -20, 6, 12, 2.6, Math.PI / 2));
       for (let i = 0; i < 3; i++) parked(world, 105, -30 + i * 5, Math.PI / 2 + 1.57);
-      const player = new Car(world, { color: COLORS.player, name: 'you' });
+      const player = playerCar(world);
       return { player, ais: [], goal: 'Explore. Hit things.' };
     },
   },
@@ -53,7 +59,7 @@ export const SCENARIOS = [
       world.addConvex(boxConvex(-15, 1.2, 128, 5, 1.2, 0.8, -0.55));
       // lane dividers (low curbs)
       for (const x of [7, -7.5]) for (let z = 10; z < 110; z += 12) world.addConvex(boxConvex(x, 0.12, z, 0.15, 0.12, 2));
-      const player = new Car(world, { color: COLORS.player, name: 'you', z: -40 });
+      const player = playerCar(world, { z: -40 });
       return { player, ais: [], goal: 'Pick a lane. Floor it.' };
     },
   },
@@ -63,8 +69,8 @@ export const SCENARIOS = [
     blurb: 'A rival is coming straight at you. Meet it.',
     build(world) {
       boundary(world, 200);
-      const player = new Car(world, { color: COLORS.player, name: 'you', z: -60 });
-      const rival = new Car(world, { color: COLORS.ai[0], name: 'rival', z: 110, yaw: Math.PI });
+      const player = playerCar(world, { z: -60 });
+      const rival = new Car(world, { color: COLORS.ai[0], model: pickModel(1), name: 'rival', z: 110, yaw: Math.PI });
       const ai = new AIDriver(rival, () => player, { delay: 1.2, lead: 0.4 });
       return { player, ais: [ai], goal: 'Head-on collision course.' };
     },
@@ -78,9 +84,9 @@ export const SCENARIOS = [
       world.addConvex(wedgeConvex(0, 20, 9, 34, 7));
       // stacked cars
       for (let i = 0; i < 4; i++) parked(world, -7.8 + i * 5.2, 118, Math.PI / 2);
-      for (let i = 0; i < 3; i++) parked(world, -5.2 + i * 5.2, 118, Math.PI / 2, 2.3);
+      for (let i = 0; i < 3; i++) parked(world, -5.2 + i * 5.2, 118, Math.PI / 2, 1.8);
       for (let i = 0; i < 4; i++) parked(world, -7.8 + i * 5.2, 126, Math.PI / 2);
-      const player = new Car(world, { color: COLORS.player, name: 'you', z: -110 });
+      const player = playerCar(world, { z: -110 });
       return { player, ais: [], goal: 'Full throttle up the ramp.' };
     },
   },
@@ -91,10 +97,10 @@ export const SCENARIOS = [
     build(world) {
       boundary(world, 42, 1.4);
       world.addConvex(prismConvex(0, 0, 3, 1.2, 6));
-      const player = new Car(world, { color: COLORS.player, name: 'you', z: -30 });
+      const player = playerCar(world, { z: -30 });
       const spots = [[-32, 32, 2.4], [32, 32, -2.4], [-32, -10, 1.6], [32, -10, -1.6]];
       const ais = spots.map(([x, z, yaw], i) => {
-        const car = new Car(world, { color: COLORS.ai[i], name: `hunter ${i + 1}`, x, z, yaw });
+        const car = new Car(world, { color: COLORS.ai[i], model: pickModel(i + 1), name: `hunter ${i + 1}`, x, z, yaw });
         return new AIDriver(car, () => player, { delay: 1.5 + i * 0.6, throttle: 0.85, lead: 0.7 });
       });
       return { player, ais, goal: 'derby' };

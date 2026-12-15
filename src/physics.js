@@ -38,6 +38,7 @@ export class Beam {
     this.minRatio = o.minRatio ?? 0.3;
     this.maxRatio = o.maxRatio ?? 1.4;
     this.internal = !!o.internal;      // render hint
+    this.solid = !!o.solid;            // collides with other bodies' joints
     this.broken = false;
     this.strain = 0;
     a.links++; b.links++;
@@ -176,6 +177,7 @@ export class World {
     this.controllers = []; // objects with applyForces(h)
     this.h = SUBSTEP;
     this.iterations = 2;
+    this.beamRadius = 0.2;   // wires collide as capsules of this radius
     this.damping = 0.999992;
     this.events = [];      // impact events, drained by the game each frame
     this.time = 0;
@@ -323,21 +325,24 @@ export class World {
   }
 
   collidePair(A, B, h) {
-    const an = A.nodes, bn = B.nodes;
     // limit candidates to nodes inside the overlap region
     const pad = 0.9;
-    const x0 = Math.max(A.minX, B.minX) - pad, x1 = Math.min(A.maxX, B.maxX) + pad;
-    const y0 = Math.max(A.minY, B.minY) - pad, y1 = Math.min(A.maxY, B.maxY) + pad;
-    const z0 = Math.max(A.minZ, B.minZ) - pad, z1 = Math.min(A.maxZ, B.maxZ) + pad;
-    const cand = this._cand || (this._cand = []);
-    cand.length = 0;
-    for (const q of bn) if (q.x > x0 && q.x < x1 && q.y > y0 && q.y < y1 && q.z > z0 && q.z < z1) cand.push(q);
-    if (!cand.length) return;
-    let maxImpact = 0, ix = 0, iy = 0, iz = 0;
-    for (const p of an) {
-      if (p.x < x0 || p.x > x1 || p.y < y0 || p.y > y1 || p.z < z0 || p.z > z1) continue;
-      for (let k = 0; k < cand.length; k++) {
-        const q = cand[k];
+    const box = this._box || (this._box = [0, 0, 0, 0, 0, 0]);
+    box[0] = Math.max(A.minX, B.minX) - pad; box[1] = Math.min(A.maxX, B.maxX) + pad;
+    box[2] = Math.max(A.minY, B.minY) - pad; box[3] = Math.min(A.maxY, B.maxY) + pad;
+    box[4] = Math.max(A.minZ, B.minZ) - pad; box[5] = Math.min(A.maxZ, B.maxZ) + pad;
+    const inBox = (q) => q.x > box[0] && q.x < box[1] && q.y > box[2] && q.y < box[3] && q.z > box[4] && q.z < box[5];
+    const ca = this._ca || (this._ca = []), cb = this._cb || (this._cb = []);
+    ca.length = 0; cb.length = 0;
+    for (const q of A.nodes) if (inBox(q)) ca.push(q);
+    for (const q of B.nodes) if (inBox(q)) cb.push(q);
+    if (!ca.length || !cb.length) return;
+    const hit = this._hit || (this._hit = { v: 0, x: 0, y: 0, z: 0 });
+    hit.v = 0;
+    // joint vs joint
+    for (const p of ca) {
+      for (let k = 0; k < cb.length; k++) {
+        const q = cb[k];
         const dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z;
         const R = p.hr + q.hr;
         const d2 = dx * dx + dy * dy + dz * dz;
@@ -349,9 +354,17 @@ export class World {
         // relative displacement this step (q relative to p)
         const rvx = (q.x - q.px) - (p.x - p.px), rvy = (q.y - q.py) - (p.y - p.py), rvz = (q.z - q.pz) - (p.z - p.pz);
         const vn = rvx * nx + rvy * ny + rvz * nz;
+        // separate without injecting velocity (move previous positions too)
         const sp = pen / w;
-        p.x -= nx * sp * p.im; p.y -= ny * sp * p.im; p.z -= nz * sp * p.im;
-        q.x += nx * sp * q.im; q.y += ny * sp * q.im; q.z += nz * sp * q.im;
+        const pa = sp * p.im, qa = sp * q.im;
+        p.x -= nx * pa; p.y -= ny * pa; p.z -= nz * pa; p.px -= nx * pa; p.py -= ny * pa; p.pz -= nz * pa;
+        q.x += nx * qa; q.y += ny * qa; q.z += nz * qa; q.px += nx * qa; q.py += ny * qa; q.pz += nz * qa;
+        // inelastic: cancel closing velocity
+        if (vn < 0) {
+          const j = -vn / w;
+          p.px += nx * j * p.im; p.py += ny * j * p.im; p.pz += nz * j * p.im;
+          q.px -= nx * j * q.im; q.py -= ny * j * q.im; q.pz -= nz * j * q.im;
+        }
         // friction on tangential relative motion
         const tx = rvx - nx * vn, ty = rvy - ny * vn, tz = rvz - nz * vn;
         const tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
@@ -361,9 +374,74 @@ export class World {
           q.x -= tx * f * q.im; q.y -= ty * f * q.im; q.z -= tz * f * q.im;
         }
         const imp = -vn / h;
-        if (imp > maxImpact) { maxImpact = imp; ix = p.x + nx * p.hr; iy = p.y + ny * p.hr; iz = p.z + nz * p.hr; }
+        if (imp > hit.v) { hit.v = imp; hit.x = p.x + nx * p.hr; hit.y = p.y + ny * p.hr; hit.z = p.z + nz * p.hr; }
       }
     }
-    if (maxImpact > 6 && this.events.length < 256) this.events.push({ type: 'car', x: ix, y: iy, z: iz, speed: maxImpact, body: A, other: B });
+    // joints vs wires (beams are capsules), both ways
+    this.nodesVsBeams(ca, B, box, h, hit);
+    this.nodesVsBeams(cb, A, box, h, hit);
+    if (hit.v > 6 && this.events.length < 256) this.events.push({ type: 'car', x: hit.x, y: hit.y, z: hit.z, speed: hit.v, body: A, other: B });
+  }
+
+  nodesVsBeams(nodes, body, box, h, hit) {
+    const R0 = this.beamRadius;
+    const beams = body.beams;
+    for (let i = 0; i < beams.length; i++) {
+      const b = beams[i];
+      if (b.broken || !b.solid) continue;
+      const a = b.a, c = b.b;
+      if ((a.x < box[0] && c.x < box[0]) || (a.x > box[1] && c.x > box[1]) ||
+          (a.y < box[2] && c.y < box[2]) || (a.y > box[3] && c.y > box[3]) ||
+          (a.z < box[4] && c.z < box[4]) || (a.z > box[5] && c.z > box[5])) continue;
+      const ex = c.x - a.x, ey = c.y - a.y, ez = c.z - a.z;
+      const el2 = ex * ex + ey * ey + ez * ez;
+      if (el2 < 1e-6) continue;
+      const mnx = Math.min(a.x, c.x), mxx = Math.max(a.x, c.x);
+      const mny = Math.min(a.y, c.y), mxy = Math.max(a.y, c.y);
+      const mnz = Math.min(a.z, c.z), mxz = Math.max(a.z, c.z);
+      for (let k = 0; k < nodes.length; k++) {
+        const p = nodes[k];
+        const R = p.hr + R0;
+        if (p.x < mnx - R || p.x > mxx + R || p.y < mny - R || p.y > mxy + R || p.z < mnz - R || p.z > mxz + R) continue;
+        let t = ((p.x - a.x) * ex + (p.y - a.y) * ey + (p.z - a.z) * ez) / el2;
+        if (t < 0.04 || t > 0.96) continue; // ends are covered by joint-vs-joint
+        const cx = a.x + ex * t, cy = a.y + ey * t, cz = a.z + ez * t;
+        const dx = p.x - cx, dy = p.y - cy, dz = p.z - cz;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 >= R * R || d2 < 1e-12) continue;
+        const d = Math.sqrt(d2);
+        const nx = dx / d, ny = dy / d, nz = dz / d;
+        const wa = 1 - t, wc = t;
+        const w = p.im + wa * wa * a.im + wc * wc * c.im;
+        // relative velocity (node vs point on wire) before correction
+        const rvx = (p.x - p.px) - wa * (a.x - a.px) - wc * (c.x - c.px);
+        const rvy = (p.y - p.py) - wa * (a.y - a.py) - wc * (c.y - c.py);
+        const rvz = (p.z - p.pz) - wa * (a.z - a.pz) - wc * (c.z - c.pz);
+        const vn = rvx * nx + rvy * ny + rvz * nz;
+        const l = (R - d) / w;
+        const lp = l * p.im, la = l * wa * a.im, lc = l * wc * c.im;
+        p.x += nx * lp; p.y += ny * lp; p.z += nz * lp; p.px += nx * lp; p.py += ny * lp; p.pz += nz * lp;
+        a.x -= nx * la; a.y -= ny * la; a.z -= nz * la; a.px -= nx * la; a.py -= ny * la; a.pz -= nz * la;
+        c.x -= nx * lc; c.y -= ny * lc; c.z -= nz * lc; c.px -= nx * lc; c.py -= ny * lc; c.pz -= nz * lc;
+        if (vn < 0) { // inelastic: cancel closing velocity
+          const j = -vn / w, jp = j * p.im, ja = j * wa * a.im, jc = j * wc * c.im;
+          p.px -= nx * jp; p.py -= ny * jp; p.pz -= nz * jp;
+          a.px += nx * ja; a.py += ny * ja; a.pz += nz * ja;
+          c.px += nx * jc; c.py += ny * jc; c.pz += nz * jc;
+        }
+        // friction
+        const tx = rvx - nx * vn, ty = rvy - ny * vn, tz = rvz - nz * vn;
+        const tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
+        if (tl > 1e-12) {
+          const f = Math.min(1, (0.4 * (R - d)) / tl) / w;
+          p.x -= tx * f * p.im; p.y -= ty * f * p.im; p.z -= tz * f * p.im;
+          const fa = f * wa * a.im, fc = f * wc * c.im;
+          a.x += tx * fa; a.y += ty * fa; a.z += tz * fa;
+          c.x += tx * fc; c.y += ty * fc; c.z += tz * fc;
+        }
+        const imp = -vn / h;
+        if (imp > hit.v) { hit.v = imp; hit.x = cx + nx * R0; hit.y = cy + ny * R0; hit.z = cz + nz * R0; }
+      }
+    }
   }
 }

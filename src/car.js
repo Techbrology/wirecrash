@@ -1,12 +1,14 @@
 // Soft-body car: a truss of nodes & beams with four wheel nodes and a simple tire model.
 import { Node, Beam, Body, GRAVITY } from './physics.js';
 
-const XS = [-0.85, 0, 0.85];
-const YS = [0.62, 1.12];
-const ZS = [-2.1, -1.05, 0, 1.05, 2.1];
-const ROOF = [[-0.72, 1.62, -0.95], [0.72, 1.62, -0.95], [-0.72, 1.62, 0.2], [0.72, 1.62, 0.2]];
-// [x, y, z, isFront]   (+x is the car's left, +z is forward)
-const WHEELS = [[0.85, 0.36, 1.35, true], [-0.85, 0.36, 1.35, true], [0.85, 0.36, -1.35, false], [-0.85, 0.36, -1.35, false]];
+// Default lattice (used when no model is given, e.g. headless tests).
+// +x is the car's left, +z is forward.
+export const DEFAULT_LATTICE = {
+  xs: [-0.85, 0, 0.85], ys: [0.62, 1.12], zs: [-2.1, -1.05, 0, 1.05, 2.1],
+  roof: [[-0.72, 1.62, -0.95], [0.72, 1.62, -0.95], [-0.72, 1.62, 0.2], [0.72, 1.62, 0.2]],
+  wheels: [[0.85, 0.36, 1.35, true], [-0.85, 0.36, 1.35, true], [0.85, 0.36, -1.35, false], [-0.85, 0.36, -1.35, false]],
+  wheelR: 0.36,
+};
 
 export const SOFTNESS = { value: 0.55 };
 
@@ -24,11 +26,13 @@ export const TUNE = {
 const ldist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 export class Car {
-  constructor(world, { x = 0, y = 0, z = 0, yaw = 0, color = '#38f6ff', name = 'car', speed = 0, parked = false } = {}) {
+  constructor(world, { x = 0, y = 0, z = 0, yaw = 0, color = '#38f6ff', name = 'car', speed = 0, parked = false, model = null } = {}) {
     this.world = world;
     this.color = color;
     this.name = name;
     this.parked = parked;
+    this.model = model;
+    const LAT = model ? model.lattice : DEFAULT_LATTICE;
     this.ctrl = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
     this.steerAngle = 0;
     const body = new Body();
@@ -48,44 +52,53 @@ export class Car {
     };
 
     const chassis = [];
-    for (const lz of ZS) for (const ly of YS) for (const lx of XS) chassis.push(mk([lx, ly, lz], { mass: 1, r: 0.22, hr: 0.42, mu: 0.55 }));
-    const roof = ROOF.map(l => { const n = mk(l, { mass: 0.6, r: 0.22, hr: 0.42, mu: 0.55 }); n.roof = true; return n; });
+    LAT.zs.forEach((lz, iz) => LAT.ys.forEach((ly, iy) => LAT.xs.forEach((lx, ix) => {
+      const n = mk([lx, ly, lz], { mass: 1, r: 0.22, hr: 0.22, mu: 0.55 });
+      n.g = [ix, iy, iz];
+      chassis.push(n);
+    })));
+    const roof = LAT.roof.map((l) => { const n = mk(l, { mass: 0.6, r: 0.22, hr: 0.22, mu: 0.55 }); n.roof = true; return n; });
     const shell = chassis.concat(roof);
     this.shell = shell;
 
+    const dzs = LAT.zs[1] - LAT.zs[0];
+    const diag = Math.hypot(LAT.xs[2], LAT.ys[1] - LAT.ys[0], dzs);
     const sameFace = (a, b) => {
-      const la = a.local, lb = b.local;
       if (a.roof || b.roof) return true;
-      return la[0] === lb[0] || la[1] === lb[1] || la[2] === lb[2];
+      return a.g[0] === b.g[0] || a.g[1] === b.g[1] || a.g[2] === b.g[2];
     };
     for (let i = 0; i < shell.length; i++) {
       for (let j = i + 1; j < shell.length; j++) {
         const a = shell[i], b = shell[j];
-        const d = ldist(a.local, b.local);
-        const lim = (a.roof || b.roof) ? 1.85 : 1.6;
-        if (d <= lim) body.addBeam(new Beam(a, b, { k: 1, yieldS: 0.1, plastic: 0.6, breakS: 0.6, damp: 0.03, internal: !sameFace(a, b) }));
+        let ok;
+        if (a.roof || b.roof) ok = ldist(a.local, b.local) <= diag * 1.3;
+        else ok = Math.abs(a.g[0] - b.g[0]) <= 1 && Math.abs(a.g[1] - b.g[1]) <= 1 && Math.abs(a.g[2] - b.g[2]) <= 1;
+        if (!ok) continue;
+        const internal = !sameFace(a, b);
+        body.addBeam(new Beam(a, b, { k: 1, yieldS: 0.04, plastic: 0.8, breakS: 0.6, damp: 0.06, internal, solid: !internal }));
       }
     }
 
-    this.wheels = WHEELS.map(([lx, ly, lz, front]) => {
-      const n = mk([lx, ly, lz], { mass: 1.4, r: 0.36, hr: 0.4, mu: 0.05 });
+    this.wheels = LAT.wheels.map(([lx, ly, lz, front]) => {
+      const n = mk([lx, ly, lz], { mass: 1.4, r: LAT.wheelR, hr: 0.3, mu: 0.05 });
       n.wheel = true;
       const cluster = [n];
       for (const m of chassis) {
         const d = ldist(n.local, m.local);
-        if (d <= 1.3) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
-        if (d <= 1.0) cluster.push(m);
+        if (d <= diag * 0.9) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
+        if (d <= diag * 0.7) cluster.push(m);
       }
       return { node: n, front, cluster, spin: 0, side: Math.sign(lx) };
     });
 
-    const pick = f => chassis.filter(n => f(n.local));
-    this.frontRow = pick(l => l[2] === 1.05);
-    this.rearRow = pick(l => l[2] === -1.05);
-    this.leftSide = pick(l => l[0] === 0.85 && Math.abs(l[2]) <= 1.05);
-    this.rightSide = pick(l => l[0] === -0.85 && Math.abs(l[2]) <= 1.05);
-    this.shadowNodes = [pick(l => l[0] === 0.85 && l[1] === 0.62 && l[2] === 2.1)[0], pick(l => l[0] === -0.85 && l[1] === 0.62 && l[2] === 2.1)[0],
-                        pick(l => l[0] === -0.85 && l[1] === 0.62 && l[2] === -2.1)[0], pick(l => l[0] === 0.85 && l[1] === 0.62 && l[2] === -2.1)[0]];
+    const pick = (f) => chassis.filter((n) => f(n.g));
+    const nz = LAT.zs.length - 1;
+    this.frontRow = pick((g) => g[2] === nz - 1);
+    this.rearRow = pick((g) => g[2] === 1);
+    this.leftSide = pick((g) => g[0] === 2 && g[2] >= 1 && g[2] <= nz - 1);
+    this.rightSide = pick((g) => g[0] === 0 && g[2] >= 1 && g[2] <= nz - 1);
+    const corner = (ix, iz) => pick((g) => g[0] === ix && g[1] === 0 && g[2] === iz)[0];
+    this.shadowNodes = [corner(2, nz), corner(0, nz), corner(0, 0), corner(2, 0)];
 
     let M = 0; for (const n of body.nodes) M += n.mass;
     let CM = 0; for (const w of this.wheels) for (const n of w.cluster) CM += n.mass;
@@ -108,7 +121,7 @@ export class Car {
     for (const b of this.body.beams) {
       const wheel = b.a.wheel || b.b.wheel;
       b.compliance = wheel ? shell * 2.5 + 2e-4 : shell;
-      if (!wheel) b.yieldS = 0.03 + 0.1 * s; // stiffer metal dents at smaller stretch
+      if (!wheel) b.yieldS = 0.015 + 0.04 * s; // stiffer metal dents at smaller stretch
     }
   }
 
@@ -155,7 +168,7 @@ export class Car {
   updateSteering(dt) {
     const target = this.ctrl.steer * TUNE.maxSteer / (1 + Math.abs(this.speed) / 16);
     this.steerAngle += (target - this.steerAngle) * Math.min(1, dt * 10);
-    for (const w of this.wheels) w.spin += (this.speed * dt) / 0.36;
+    for (const w of this.wheels) w.spin += (this.speed * dt) / w.node.r;
   }
 
   applyForces(h) {

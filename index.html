@@ -40,6 +40,10 @@
   #intbar { height: 100%; width: 100%; background: var(--cyan); transition: width 0.15s, background 0.3s; box-shadow: 0 0 10px currentColor; }
 
   #soft { pointer-events: auto; width: 100%; margin: 6px 0 0; accent-color: var(--cyan); cursor: pointer; }
+  #cars { display: flex; gap: 4px; margin-top: 5px; }
+  #cars button { pointer-events: auto; flex: 1; font: inherit; font-size: 10.5px; color: var(--ink); background: rgba(255,255,255,0.05); border: 1px solid var(--line); padding: 5px 4px; border-radius: 3px; cursor: pointer; }
+  #cars button.on { border-color: var(--cyan); color: var(--cyan); }
+  #loading { position: fixed; bottom: 30%; left: 50%; transform: translateX(-50%); color: var(--dim); letter-spacing: 0.3em; font-size: 12px; z-index: 6; }
   #help { bottom: 20px; right: 20px; background: var(--panel); border: 1px solid var(--line); padding: 12px 16px; border-radius: 4px; font-size: 11.5px; line-height: 1.75; color: var(--dim); backdrop-filter: blur(4px); }
   #help { display: grid; grid-template-columns: auto auto; column-gap: 14px; }
   #help b { color: var(--ink); font-weight: 600; }
@@ -63,6 +67,11 @@
   #intro .go { margin-top: 18px; color: #fff; letter-spacing: 0.3em; font-size: 13px; border: 1px solid var(--cyan); padding: 12px 22px; animation: pulse 1.6s infinite; }
   @keyframes pulse { 50% { box-shadow: 0 0 24px rgba(56, 246, 255, 0.5); } }
 
+  @media (max-width: 900px), (max-height: 560px) {
+    #help { display: none; }
+    #dash { transform: scale(0.8); transform-origin: bottom left; }
+    #brand { display: none; }
+  }
   #touch { display: none; }
   @media (pointer: coarse) {
     #touch { display: block; }
@@ -96,6 +105,8 @@
   <div id="inttrack"><div id="intbar"></div></div>
   <div class="label"><span>SOFTNESS</span><span id="softval">55</span></div>
   <input id="soft" type="range" min="0" max="100" value="55">
+  <div class="label"><span>CAR</span><span>B</span></div>
+  <div id="cars"></div>
 </div>
 
 <div id="help" class="hud">
@@ -105,6 +116,8 @@
   <b>1 – 5</b><span>scenario</span>
   <b>T</b><span>slow-mo</span>
   <b>C</b><span>camera mode</span>
+  <b>V</b><span>view: model / x-ray / wires</span>
+  <b>B</b><span>switch car</span>
   <b>DRAG</b><span>orbit camera</span>
   <b>WHEEL</b><span>zoom</span>
   <b>G</b><span>auto slow-mo</span>
@@ -121,11 +134,13 @@
   <button class="tb small" data-act="reset" style="right:12px;top:110px">RESET</button>
   <button class="tb small" data-act="slow" style="right:12px;top:170px">SLOW</button>
   <button class="tb small" data-act="cam" style="right:12px;top:230px">CAM</button>
+  <button class="tb small" data-act="view" style="right:12px;top:290px">VIEW</button>
 </div>
 
+<div id="loading"></div>
 <div id="intro">
   <h2>WIRECRASH</h2>
-  <p>Every car is a truss of nodes and beams. Hit hard enough and the metal bends for good. Hit harder and it snaps.</p>
+  <p>Every car body is rigged to a soft-body truss of nodes and beams. Hit hard enough and the metal bends for good. Hit harder and it snaps.</p>
   <div class="go">CLICK OR PRESS ANY KEY</div>
 </div>
 

@@ -1,13 +1,17 @@
 import { World } from './physics.js';
-import { SCENARIOS } from './scenarios.js';
+import { SCENARIOS, PLAYER, MODEL_NAMES } from './scenarios.js';
 import { SOFTNESS } from './car.js';
-import { Renderer } from './render.js';
+import { Renderer } from './render3d.js';
+import { loadModels, MODEL_INFO } from './models.js';
 import { Sound } from './audio.js';
 
 const STEP = 1 / 60;
 const $ = (id) => document.getElementById(id);
 
 const canvas = $('view');
+$('loading').textContent = 'LOADING CARS…';
+await loadModels();
+$('loading').textContent = '';
 const renderer = new Renderer(canvas);
 const sound = new Sound();
 
@@ -66,6 +70,8 @@ addEventListener('keydown', (e) => {
     case 'KeyM': sound.setMuted(!sound.muted); flashHint(sound.muted ? 'Sound off' : 'Sound on'); break;
     case 'KeyP': S.paused = !S.paused; break;
     case 'KeyH': $('help').classList.toggle('hide'); break;
+    case 'KeyV': flashHint(`View: ${renderer.cycleView()}`); break;
+    case 'KeyB': pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]); break;
     case 'KeyG': S.autoSlowEnabled = !S.autoSlowEnabled; flashHint(`Auto slow-mo ${S.autoSlowEnabled ? 'on' : 'off'}`); break;
     default:
       if (/^Digit[1-9]$/.test(e.code)) { const n = +e.code.slice(5) - 1; if (n < SCENARIOS.length) load(n); }
@@ -100,6 +106,7 @@ document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click
   const a = b.dataset.act;
   if (a === 'reset') load(S.scen);
   if (a === 'slow') S.slowmo = !S.slowmo;
+  if (a === 'view') flashHint(`View: ${renderer.cycleView()}`);
   if (a === 'cam') S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase';
 }));
 
@@ -304,9 +311,29 @@ softEl.addEventListener('input', () => {
 softEl.addEventListener('change', () => softEl.blur());
 softEl.addEventListener('pointerup', () => softEl.blur());
 
+// player car picker (persists)
+function pickCar(name) {
+  PLAYER.model = name;
+  localStorage.setItem('wirecrash.car', name);
+  document.querySelectorAll('#cars button').forEach((b) => b.classList.toggle('on', b.dataset.car === name));
+  load(S.scen);
+}
+for (const name of MODEL_NAMES) {
+  const b = document.createElement('button');
+  b.dataset.car = name;
+  b.textContent = MODEL_INFO[name].label;
+  b.addEventListener('click', () => { start(); pickCar(name); b.blur(); });
+  $('cars').appendChild(b);
+}
+{
+  const savedCar = localStorage.getItem('wirecrash.car');
+  PLAYER.model = MODEL_NAMES.includes(savedCar) ? savedCar : 'sport';
+  document.querySelectorAll('#cars button').forEach((b) => b.classList.toggle('on', b.dataset.car === PLAYER.model));
+}
+
 buildTabs();
 load(0);
 requestAnimationFrame(frame);
 
 // debug/test hook
-window.__wirecrash = { S, load, keys };
+window.__wirecrash = { S, load, keys, renderer };
