@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>WIRECRASH — soft-body wireframe car crashing</title>
+<meta name="description" content="A browser soft-body car crash sandbox. Every car is a truss of nodes and beams that bend, buckle and snap.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M4 20h24l-3-7H10z M9 13l3-5h8l3 5' fill='none' stroke='%2338f6ff' stroke-width='2'/><circle cx='9' cy='22' r='3' fill='none' stroke='%2338f6ff' stroke-width='2'/><circle cx='23' cy='22' r='3' fill='none' stroke='%2338f6ff' stroke-width='2'/></svg>">
+<style>
+  :root { --cyan: #38f6ff; --ink: #cfe3ff; --dim: #7c8db5; --panel: rgba(8, 12, 28, 0.72); --line: rgba(120, 160, 255, 0.22); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #03040a; color: var(--ink);
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; -webkit-user-select: none; user-select: none; }
+  canvas { display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+
+  .hud { position: fixed; pointer-events: none; }
+  #brand { top: 16px; left: 18px; }
+  #brand h1 { margin: 0; font-size: 22px; letter-spacing: 0.32em; font-weight: 700; color: var(--cyan); text-shadow: 0 0 12px rgba(56, 246, 255, 0.6); }
+  #brand .sub { font-size: 11px; color: var(--dim); letter-spacing: 0.12em; margin-top: 4px; }
+
+  #tabs { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 62vw; }
+  #tabs button { pointer-events: auto; font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+    padding: 7px 11px; border-radius: 3px; cursor: pointer; letter-spacing: 0.04em; backdrop-filter: blur(4px); }
+  #tabs button span { color: var(--dim); margin-right: 7px; }
+  #tabs button:hover { border-color: rgba(56, 246, 255, 0.5); }
+  #tabs button.on { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 14px rgba(56, 246, 255, 0.25) inset; }
+
+  #info { top: 62px; left: 50%; transform: translateX(-50%); text-align: center; }
+  #scen-name { display: none; }
+  #scen-blurb { font-size: 12px; color: var(--dim); }
+  #goal { font-size: 13px; color: #ffd27a; margin-top: 4px; letter-spacing: 0.05em; }
+
+  #dash { bottom: 20px; left: 20px; background: var(--panel); border: 1px solid var(--line); padding: 12px 16px 14px; border-radius: 4px; min-width: 230px; backdrop-filter: blur(4px); }
+  #speedrow { display: flex; align-items: baseline; gap: 8px; }
+  #speed { font-size: 46px; font-weight: 700; color: #fff; line-height: 1; font-variant-numeric: tabular-nums; min-width: 2.4ch; text-align: right; }
+  #speedrow small { color: var(--dim); font-size: 12px; letter-spacing: 0.1em; }
+  .label { font-size: 10px; color: var(--dim); letter-spacing: 0.18em; margin-top: 10px; display: flex; justify-content: space-between; }
+  #inttrack { height: 6px; background: rgba(255, 255, 255, 0.08); margin-top: 5px; border-radius: 3px; overflow: hidden; }
+  #intbar { height: 100%; width: 100%; background: var(--cyan); transition: width 0.15s, background 0.3s; box-shadow: 0 0 10px currentColor; }
+
+  #help { bottom: 20px; right: 20px; background: var(--panel); border: 1px solid var(--line); padding: 12px 16px; border-radius: 4px; font-size: 11.5px; line-height: 1.75; color: var(--dim); backdrop-filter: blur(4px); }
+  #help { display: grid; grid-template-columns: auto auto; column-gap: 14px; }
+  #help b { color: var(--ink); font-weight: 600; }
+  #help.hide { display: none; }
+
+  #toast { top: 30%; left: 50%; transform: translate(-50%, -50%) scale(0.9); text-align: center; opacity: 0; transition: opacity 0.25s, transform 0.25s; }
+  #toast.show { animation: toast 2.6s ease-out forwards; }
+  #toast b { display: block; font-size: 40px; letter-spacing: 0.3em; color: #ff4f3a; text-shadow: 0 0 22px rgba(255, 70, 40, 0.75); }
+  #toast span { font-size: 16px; color: #fff; letter-spacing: 0.12em; }
+  @keyframes toast { 0% { opacity: 0; transform: translate(-50%, -50%) scale(1.3); } 10% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) scale(1); } }
+
+  #slowmo { top: 104px; left: 50%; transform: translateX(-50%); font-size: 12px; letter-spacing: 0.4em; color: #ffd27a; opacity: 0; transition: opacity 0.2s; }
+  #slowmo.show { opacity: 1; }
+  #hint { top: 50%; left: 50%; transform: translate(-50%, 60px); font-size: 13px; letter-spacing: 0.2em; color: var(--ink); opacity: 0; transition: opacity 0.2s; }
+  #hint.show { opacity: 0.9; }
+
+  #intro { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(5, 10, 30, 0.55), rgba(2, 3, 8, 0.92)); cursor: pointer; transition: opacity 0.4s; z-index: 5; text-align: center; padding: 20px; }
+  #intro.gone { opacity: 0; pointer-events: none; }
+  #intro h2 { font-size: clamp(34px, 8vw, 76px); letter-spacing: 0.35em; margin: 0 0 0 0.35em; color: var(--cyan); text-shadow: 0 0 30px rgba(56, 246, 255, 0.7); }
+  #intro p { color: var(--dim); max-width: 520px; line-height: 1.6; font-size: 13px; }
+  #intro .go { margin-top: 18px; color: #fff; letter-spacing: 0.3em; font-size: 13px; border: 1px solid var(--cyan); padding: 12px 22px; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 24px rgba(56, 246, 255, 0.5); } }
+
+  #touch { display: none; }
+  @media (pointer: coarse) {
+    #touch { display: block; }
+    #help { display: none; }
+    #dash { bottom: auto; top: 110px; left: 12px; min-width: 160px; padding: 8px 12px; }
+    #speed { font-size: 30px; }
+    #tabs { max-width: 96vw; top: 8px; }
+    #tabs button { padding: 6px 8px; font-size: 11px; }
+    #brand { display: none; }
+    #info { top: 74px; }
+  }
+  .tb { position: fixed; pointer-events: auto; width: 74px; height: 74px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+    font: inherit; font-size: 22px; display: flex; align-items: center; justify-content: center; touch-action: none; }
+  .tb.on { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 18px rgba(56, 246, 255, 0.4) inset; }
+  .tb.small { width: 52px; height: 52px; font-size: 11px; letter-spacing: 0.06em; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="brand" class="hud"><h1>WIRECRASH</h1><div class="sub">soft-body wireframe crash lab</div></div>
+<div id="tabs"></div>
+<div id="info" class="hud"><div id="scen-name"></div><div id="scen-blurb"></div><div id="goal"></div></div>
+<div id="slowmo" class="hud">SLOW-MO</div>
+<div id="hint" class="hud"></div>
+<div id="toast" class="hud"></div>
+
+<div id="dash" class="hud">
+  <div id="speedrow"><div id="speed">0</div><small>KM/H</small></div>
+  <div class="label"><span>INTEGRITY</span><span id="intval">100%</span></div>
+  <div id="inttrack"><div id="intbar"></div></div>
+</div>
+
+<div id="help" class="hud">
+  <b>W A S D</b><span>drive</span>
+  <b>SPACE</b><span>handbrake</span>
+  <b>R</b><span>reset</span>
+  <b>1 – 5</b><span>scenario</span>
+  <b>T</b><span>slow-mo</span>
+  <b>C</b><span>camera mode</span>
+  <b>DRAG</b><span>orbit camera</span>
+  <b>WHEEL</b><span>zoom</span>
+  <b>G</b><span>auto slow-mo</span>
+  <b>M</b><span>mute</span>
+  <b>H</b><span>hide help</span>
+</div>
+
+<div id="touch">
+  <button class="tb" data-k="left" style="left:16px;bottom:24px">◀</button>
+  <button class="tb" data-k="right" style="left:102px;bottom:24px">▶</button>
+  <button class="tb" data-k="up" style="right:16px;bottom:104px">▲</button>
+  <button class="tb" data-k="down" style="right:16px;bottom:24px">▼</button>
+  <button class="tb small" data-k="hand" style="right:102px;bottom:34px">HAND</button>
+  <button class="tb small" data-act="reset" style="right:12px;top:110px">RESET</button>
+  <button class="tb small" data-act="slow" style="right:12px;top:170px">SLOW</button>
+  <button class="tb small" data-act="cam" style="right:12px;top:230px">CAM</button>
+</div>
+
+<div id="intro">
+  <h2>WIRECRASH</h2>
+  <p>Every car is a truss of nodes and beams. Hit hard enough and the metal bends for good. Hit harder and it snaps.</p>
+  <div class="go">CLICK OR PRESS ANY KEY</div>
+</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
