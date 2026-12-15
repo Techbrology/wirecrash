@@ -2,7 +2,7 @@
 
 A browser soft-body car crash sandbox, drawn entirely in glowing wireframe.
 
-Every car is a truss of ~38 nodes and ~280 beams. Beams that are overloaded bend **permanently** (plastic deformation) and beams stretched too far **snap**, so cars crumple, fold and shed wheels the harder you hit things.
+Every car is a truss of 38 nodes and ~250 beams. Beams that are overloaded bend **permanently** (plastic deformation) and beams stretched too far **snap**, so cars crumple, fold and shed wheels the harder you hit things.
 
 No build step, no dependencies — plain ES modules and a 2D canvas.
 
