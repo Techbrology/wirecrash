@@ -30,6 +30,8 @@ export class Beam {
     const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
     this.rest = d; this.rest0 = d;
     this.k = o.k ?? 1;                 // stiffness 0..1 (fraction projected per iteration)
+    this.compliance = o.compliance ?? 0; // XPBD compliance (1/spring stiffness); 0 = rigid link
+    this.damp = o.damp ?? 0;           // fraction of stretch-velocity removed per substep
     this.yieldS = o.yieldS ?? 0.02;    // strain before permanent deformation
     this.plastic = o.plastic ?? 0.6;   // how fast rest length flows past yield
     this.breakS = o.breakS ?? 0.45;    // total stretch (vs. original) that snaps it
@@ -188,7 +190,7 @@ export class World {
     for (let s = 0; s < n; s++) {
       for (const c of this.controllers) c.applyForces(h);
       this.integrate(h);
-      for (let it = 0; it < this.iterations; it++) this.solveBeams(it === 0);
+      for (let it = 0; it < this.iterations; it++) this.solveBeams(it === 0, h);
       this.collideBodies(h);
       this.collideStatic(h);
       this.time += h;
@@ -208,7 +210,8 @@ export class World {
     }
   }
 
-  solveBeams(first) {
+  solveBeams(first, h) {
+    const ih2 = 1 / (h * h);
     for (const body of this.bodies) {
       const beams = body.beams;
       for (let i = 0; i < beams.length; i++) {
@@ -234,7 +237,15 @@ export class World {
           }
         }
         const w = A.im + B.im;
-        const c = (b.k * (len - b.rest)) / (len * w);
+        if (first && b.damp > 0) {
+          // damp relative velocity along the beam (shock absorber)
+          const ux = dx / len, uy = dy / len, uz = dz / len;
+          const rd = ((B.x - B.px) - (A.x - A.px)) * ux + ((B.y - B.py) - (A.y - A.py)) * uy + ((B.z - B.pz) - (A.z - A.pz)) * uz;
+          const q = (rd * b.damp) / w;
+          A.px -= ux * q * A.im; A.py -= uy * q * A.im; A.pz -= uz * q * A.im;
+          B.px += ux * q * B.im; B.py += uy * q * B.im; B.pz += uz * q * B.im;
+        }
+        const c = (b.k * (len - b.rest)) / (len * (w + b.compliance * ih2));
         const ca = c * A.im, cb = c * B.im;
         A.x += dx * ca; A.y += dy * ca; A.z += dz * ca;
         B.x -= dx * cb; B.y -= dy * cb; B.z -= dz * cb;

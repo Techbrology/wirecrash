@@ -29,6 +29,7 @@ then visit <http://localhost:8000>.
 | Mouse drag, wheel | orbit, zoom |
 | G | toggle auto slow-mo on big impacts |
 | M | mute |
+| Softness slider | how squishy the cars are (saved between visits) |
 
 Touch devices get on-screen buttons.
 
@@ -45,7 +46,7 @@ Touch devices get on-screen buttons.
 `src/physics.js`
 
 - **Verlet integration** at a fixed 720 Hz substep (the same in slow-mo, so crashes behave identically).
-- **Beams** are position-based distance constraints with stiffness `k`. Each substep a beam's strain is checked:
+- **Beams** are damped springs (XPBD compliance). The **Softness** slider sets how springy they are: low = stiff truss, high = jelly. Each substep a beam's strain is checked:
   - past `yieldS`, its rest length flows toward the current length → permanent dents;
   - stretched past `breakS` of its original length → it breaks.
 - **Static world** is the ground plane plus convex polyhedra (boxes, ramps, pillars) described by planes.

@@ -1,5 +1,6 @@
 import { World } from './physics.js';
 import { SCENARIOS } from './scenarios.js';
+import { SOFTNESS } from './car.js';
 import { Renderer } from './render.js';
 import { Sound } from './audio.js';
 
@@ -288,6 +289,20 @@ function frame(now) {
   sound.engine(p.speed, p.ctrl.throttle, timeScale());
   requestAnimationFrame(frame);
 }
+
+// softness slider (persists between visits)
+const softEl = $('soft');
+const saved = parseFloat(localStorage.getItem('wirecrash.softness'));
+if (!isNaN(saved)) { SOFTNESS.value = saved; softEl.value = Math.round(saved * 100); }
+$('softval').textContent = softEl.value;
+softEl.addEventListener('input', () => {
+  SOFTNESS.value = softEl.value / 100;
+  $('softval').textContent = softEl.value;
+  for (const car of S.cars) car.setSoftness(SOFTNESS.value);
+  localStorage.setItem('wirecrash.softness', SOFTNESS.value);
+});
+softEl.addEventListener('change', () => softEl.blur());
+softEl.addEventListener('pointerup', () => softEl.blur());
 
 buildTabs();
 load(0);

@@ -8,6 +8,8 @@ const ROOF = [[-0.72, 1.62, -0.95], [0.72, 1.62, -0.95], [-0.72, 1.62, 0.2], [0.
 // [x, y, z, isFront]   (+x is the car's left, +z is forward)
 const WHEELS = [[0.85, 0.36, 1.35, true], [-0.85, 0.36, 1.35, true], [0.85, 0.36, -1.35, false], [-0.85, 0.36, -1.35, false]];
 
+export const SOFTNESS = { value: 0.55 };
+
 export const TUNE = {
   engine: 13,      // m/s^2 at standstill
   vmax: 48,        // m/s top speed
@@ -61,7 +63,7 @@ export class Car {
         const a = shell[i], b = shell[j];
         const d = ldist(a.local, b.local);
         const lim = (a.roof || b.roof) ? 1.85 : 1.6;
-        if (d <= lim) body.addBeam(new Beam(a, b, { k: 0.33, yieldS: 0.0025, plastic: 1, breakS: 0.32, internal: !sameFace(a, b) }));
+        if (d <= lim) body.addBeam(new Beam(a, b, { k: 1, yieldS: 0.1, plastic: 0.6, breakS: 0.6, damp: 0.03, internal: !sameFace(a, b) }));
       }
     }
 
@@ -71,7 +73,7 @@ export class Car {
       const cluster = [n];
       for (const m of chassis) {
         const d = ldist(n.local, m.local);
-        if (d <= 1.3) body.addBeam(new Beam(n, m, { k: 0.5, yieldS: 0.06, plastic: 0.3, breakS: 0.6, internal: true }));
+        if (d <= 1.3) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
         if (d <= 1.0) cluster.push(m);
       }
       return { node: n, front, cluster, spin: 0, side: Math.sign(lx) };
@@ -97,6 +99,17 @@ export class Car {
     world.controllers.push(this);
     this.updateFrame();
     this.initialBeams = body.beams.length;
+    this.setSoftness(SOFTNESS.value);
+  }
+
+  // 0 = stiff truss, 1 = jelly
+  setSoftness(s) {
+    const shell = 2e-5 * Math.pow(400, s);
+    for (const b of this.body.beams) {
+      const wheel = b.a.wheel || b.b.wheel;
+      b.compliance = wheel ? shell * 2.5 + 2e-4 : shell;
+      if (!wheel) b.yieldS = 0.03 + 0.1 * s; // stiffer metal dents at smaller stretch
+    }
   }
 
   // car-local frame from the (relatively stiff) cabin nodes
