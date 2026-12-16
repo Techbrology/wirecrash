@@ -146,7 +146,7 @@ function tick(realDt) {
   for (const ai of S.ais) ai.update(dt);
   for (const car of S.cars) car.updateSteering(dt);
   S.world.step(dt);
-  for (const car of S.cars) car.updateFrame();
+  for (const car of S.cars) { car.flushDetached(); car.updateFrame(); }
 
   handleEvents(ts);
   updateParticles(dt);
@@ -159,6 +159,7 @@ function handleEvents(ts) {
   let strongest = 0;
   for (const e of ev) {
     if (e.type === 'snap') { spawnSparks(e, 4, 6); continue; }
+    if (e.type === 'detach') { spawnSparks(e, 10, 5); sound.crash(0.5, ts); continue; }
     const k = Math.min(1, (e.speed - 6) / 25);
     strongest = Math.max(strongest, k);
     spawnSparks(e, 2 + Math.floor(k * 10), 4 + e.speed * 0.4);
@@ -327,7 +328,7 @@ for (const name of MODEL_NAMES) {
 }
 {
   const savedCar = localStorage.getItem('wirecrash.car');
-  PLAYER.model = MODEL_NAMES.includes(savedCar) ? savedCar : 'sport';
+  PLAYER.model = MODEL_NAMES.includes(savedCar) ? savedCar : 'phoenix';
   document.querySelectorAll('#cars button').forEach((b) => b.classList.toggle('on', b.dataset.car === PLAYER.model));
 }
 

@@ -35,6 +35,9 @@ export class Beam {
     this.yieldS = o.yieldS ?? 0.02;    // strain before permanent deformation
     this.plastic = o.plastic ?? 0.6;   // how fast rest length flows past yield
     this.breakS = o.breakS ?? 0.45;    // total stretch (vs. original) that snaps it
+    this.breakC = o.breakC ?? 0;       // total compression that snaps it (0 = never)
+    this.breakP = o.breakP ?? 0;       // permanent length change (m) that snaps it (0 = never)
+    this.bolt = !!o.bolt;              // holds a detachable part on
     this.minRatio = o.minRatio ?? 0.3;
     this.maxRatio = o.maxRatio ?? 1.4;
     this.internal = !!o.internal;      // render hint
@@ -230,10 +233,12 @@ export class World {
           else if (strain < -b.yieldS) b.rest += (strain + b.yieldS) * b.rest * b.plastic;
           const lo = b.rest0 * b.minRatio, hi = b.rest0 * b.maxRatio;
           if (b.rest < lo) b.rest = lo; else if (b.rest > hi) b.rest = hi;
-          if (len > b.rest0 * (1 + b.breakS)) {
+          if (len > b.rest0 * (1 + b.breakS) || (b.breakC > 0 && len < b.rest0 * (1 - b.breakC)) ||
+              (b.breakP > 0 && Math.abs(b.rest - b.rest0) > b.breakP)) {
             b.broken = true;
             A.links--; B.links--;
             body.brokenCount++;
+            if (b.bolt && b.onBreak) b.onBreak(b);
             if (this.events.length < 256) this.events.push({ type: 'snap', x: (A.x + B.x) / 2, y: (A.y + B.y) / 2, z: (A.z + B.z) / 2, speed: 10, body });
             continue;
           }
@@ -316,6 +321,7 @@ export class World {
       const A = bodies[i];
       for (let j = i + 1; j < bodies.length; j++) {
         const B = bodies[j];
+        if (A.ignore === B || B.ignore === A) continue;
         if (A.maxX + pad < B.minX || B.maxX + pad < A.minX ||
             A.maxY + pad < B.minY || B.maxY + pad < A.minY ||
             A.maxZ + pad < B.minZ || B.maxZ + pad < A.minZ) continue;

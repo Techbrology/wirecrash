@@ -61,6 +61,8 @@
   #hint.show { opacity: 0.9; }
 
   #intro { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(5, 10, 30, 0.55), rgba(2, 3, 8, 0.92)); cursor: pointer; transition: opacity 0.4s; z-index: 5; text-align: center; padding: 20px; }
+  #intro .credit { margin-top: 26px; font-size: 11px; opacity: 0.8; }
+  #intro .credit a { color: var(--cyan); }
   #intro.gone { opacity: 0; pointer-events: none; }
   #intro h2 { font-size: clamp(34px, 8vw, 76px); letter-spacing: 0.35em; margin: 0 0 0 0.35em; color: var(--cyan); text-shadow: 0 0 30px rgba(56, 246, 255, 0.7); }
   #intro p { color: var(--dim); max-width: 520px; line-height: 1.6; font-size: 13px; }
@@ -142,6 +144,7 @@
   <h2>WIRECRASH</h2>
   <p>Every car body is rigged to a soft-body truss of nodes and beams. Hit hard enough and the metal bends for good. Hit harder and it snaps.</p>
   <div class="go">CLICK OR PRESS ANY KEY</div>
+  <p class="credit">Car models by <a href="https://sketchfab.com/DanielZhabotinsky" target="_blank" rel="noopener">Daniel Zhabotinsky</a> (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), modified. Details in the README.</p>
 </div>
 
 <script type="module" src="src/main.js"></script>

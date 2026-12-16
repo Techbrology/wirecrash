@@ -1,16 +1,16 @@
 import { boxConvex, wedgeConvex, prismConvex } from './physics.js';
 import { Car, AIDriver } from './car.js';
-import { MODELS } from './models.js';
+import { MODELS, MODEL_NAMES } from './models.js';
+export { MODEL_NAMES };
 
 export const COLORS = {
   ai: ['#d4232b', '#f0a01e', '#1f9e4a', '#7d45d0', '#e6e6e6'],
   parked: ['#8b939c', '#c9c2b2', '#4f5a68', '#8c2f2f', '#2d3b55', '#d9d9d6', '#3f5f4a'],
 };
-export const MODEL_NAMES = ['sport', 'hatch', 'coupe'];
-export const PLAYER = { model: 'sport', color: '#1f6fff' };
+export const PLAYER = { model: 'phoenix', color: '#1f6fff' };
 
 let parkedN = 0;
-const pickModel = (i) => MODELS[MODEL_NAMES[((i % 3) + 3) % 3]];
+const pickModel = (i) => MODELS[MODEL_NAMES[((i % MODEL_NAMES.length) + MODEL_NAMES.length) % MODEL_NAMES.length]];
 const playerCar = (world, o = {}) => new Car(world, { color: PLAYER.color, model: MODELS[PLAYER.model], name: 'you', ...o });
 
 function boundary(world, half, h = 1.6) {

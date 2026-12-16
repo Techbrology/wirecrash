@@ -23,6 +23,11 @@ export const TUNE = {
   maxSteer: 0.55,
 };
 
+// how far (m) a panel can be pulled or pushed off its mounts before a bolt lets go
+// permanent strain of the metal around a mount that tears the bolt out
+export const ANCHOR_CRUSH = 0.26;
+export const PART_BREAK = { bumperF: 0.13, bumperR: 0.13, hood: 0.17, trunk: 0.17 };
+
 const ldist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 export class Car {
@@ -53,7 +58,8 @@ export class Car {
 
     const chassis = [];
     LAT.zs.forEach((lz, iz) => LAT.ys.forEach((ly, iy) => LAT.xs.forEach((lx, ix) => {
-      const n = mk([lx, ly, lz], { mass: 1, r: 0.22, hr: 0.22, mu: 0.55 });
+      // floor nodes are slim vs. the ground so a hard landing bottoms out the springs, not the cabin
+      const n = mk([lx, ly, lz], { mass: 1, r: iy === 0 && model ? 0.15 : 0.22, hr: 0.22, mu: 0.55 });
       n.g = [ix, iy, iz];
       chassis.push(n);
     })));
@@ -79,7 +85,7 @@ export class Car {
       }
     }
 
-    this.wheels = LAT.wheels.map(([lx, ly, lz, front]) => {
+    this.wheels = LAT.wheels.map(([lx, ly, lz, front, corner]) => {
       const n = mk([lx, ly, lz], { mass: 1.4, r: LAT.wheelR, hr: 0.3, mu: 0.05 });
       n.wheel = true;
       const cluster = [n];
@@ -88,8 +94,13 @@ export class Car {
         if (d <= diag * 0.9) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
         if (d <= diag * 0.7) cluster.push(m);
       }
-      return { node: n, front, cluster, spin: 0, side: Math.sign(lx) };
+      return { node: n, front, corner, cluster, spin: 0, side: Math.sign(lx) };
     });
+
+    // detachable panels: a small node set per part, bolted to the shell
+    this.parts = {};
+    this.boltBeams = [];
+    if (model) for (const [name, pd] of Object.entries(model.parts)) this.addPart(name, pd, mk, shell, body);
 
     const pick = (f) => chassis.filter((n) => f(n.g));
     const nz = LAT.zs.length - 1;
@@ -112,7 +123,86 @@ export class Car {
     world.controllers.push(this);
     this.updateFrame();
     this.initialBeams = body.beams.length;
+    this.structBeams = body.beams.filter((b) => !b.bolt && !(b.a.part || b.b.part));
+    for (const n of shell) n.structBeams = [];
+    for (const b of this.structBeams) { if (b.a.wheel || b.b.wheel) continue; if (b.a.structBeams) b.a.structBeams.push(b); if (b.b.structBeams) b.b.structBeams.push(b); }
     this.setSoftness(SOFTNESS.value);
+  }
+
+  addPart(name, pd, mk, shell, body) {
+    const nodes = pd.nodes.map((l) => { const n = mk(l, { mass: 0.3, r: 0.01, hr: 0.16, mu: 0.5 }); n.part = name; return n; });
+    const beams = [];
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+      beams.push(body.addBeam(new Beam(nodes[i], nodes[j], { k: 1, yieldS: 0.04, plastic: 0.7, breakS: 2, maxRatio: 1.6, damp: 0.06, solid: i < 4 && j < 4, internal: j === 4 })));
+    }
+    const part = { name, nodes, beams, bolts: [], attached: true, detachedBody: null };
+    for (const n of nodes) {
+      const near = shell.slice().sort((a, b) => ldist(a.local, n.local) - ldist(b.local, n.local)).slice(0, 2);
+      for (const m of near) {
+        const L = ldist(n.local, m.local), D = PART_BREAK[name];
+        const b = body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.12, plastic: 0.5, breakS: Math.max(0.15, D / L), breakC: Math.min(0.85, D / L), minRatio: 0.1, breakP: D * 0.5, damp: 0.08, internal: true, bolt: true }));
+        b.part = part;
+        b.onBreak = () => this.boltBroke(part);
+        part.bolts.push(b);
+        this.boltBeams.push(b);
+      }
+    }
+    this.parts[name] = part;
+  }
+
+  snapBolt(b) {
+    b.broken = true;
+    b.a.links--; b.b.links--;
+    this.body.brokenCount++;
+    this.boltBroke(b.part);
+  }
+
+  // once every bolt has let go, the panel becomes its own body (so it collides with the car)
+  boltBroke(part) {
+    if (!part.attached) return;
+    const left = part.bolts.filter((b) => !b.broken);
+    // a panel hanging by a few bolts tears off easily
+    if (left.length <= part.bolts.length * 0.4) for (const b of left) { b.breakS *= 0.6; b.breakP *= 0.5; }
+    if (left.length) return;
+    part.attached = false;
+    this.detachPending = this.detachPending || [];
+    this.detachPending.push(part);
+  }
+
+  // called after each physics step (outside the substep loop)
+  flushDetached() {
+    // a bolt also fails when the metal it is anchored to gets crushed
+    for (const part of Object.values(this.parts)) {
+      if (!part.attached) {
+        const nb = part.detachedBody;
+        if (nb && nb.ignore && !this.shell.some((s) => part.nodes.some((n) => (n.x - s.x) ** 2 + (n.y - s.y) ** 2 + (n.z - s.z) ** 2 < 0.25))) nb.ignore = null;
+        continue;
+      }
+      let crumple = 0;
+      for (const b of part.beams) crumple = Math.max(crumple, Math.abs(b.rest / b.rest0 - 1));
+      for (const b of part.bolts) {
+        if (b.broken) continue;
+        let dmg = crumple * 0.6;
+        for (const sb of b.b.structBeams) { const d = Math.abs(sb.rest / sb.rest0 - 1); if (d > dmg) dmg = d; }
+        if (dmg > ANCHOR_CRUSH) this.snapBolt(b);
+      }
+    }
+    if (!this.detachPending || !this.detachPending.length) return;
+    const body = this.body;
+    for (const part of this.detachPending) {
+      const nb = new Body();
+      nb.part = part;
+      for (const n of part.nodes) nb.addNode(n);
+      for (const b of part.beams) nb.addBeam(b);
+      const ns = new Set(part.nodes), bs = new Set(part.beams.concat(part.bolts));
+      body.nodes = body.nodes.filter((n) => !ns.has(n));
+      body.beams = body.beams.filter((b) => !bs.has(b));
+      part.detachedBody = nb;
+      nb.ignore = body; // no collision with its own car until it has fallen clear
+      this.world.addBody(nb);
+      this.world.events.push({ type: 'detach', part: part.name, car: this, x: part.nodes[0].x, y: part.nodes[0].y, z: part.nodes[0].z });
+    }
+    this.detachPending.length = 0;
   }
 
   // 0 = stiff truss, 1 = jelly
@@ -121,7 +211,7 @@ export class Car {
     for (const b of this.body.beams) {
       const wheel = b.a.wheel || b.b.wheel;
       b.compliance = wheel ? shell * 2.5 + 2e-4 : shell;
-      if (!wheel) b.yieldS = 0.015 + 0.04 * s; // stiffer metal dents at smaller stretch
+      if (!wheel && !b.bolt) b.yieldS = 0.015 + 0.04 * s; // stiffer metal dents at smaller stretch
     }
   }
 
@@ -228,7 +318,7 @@ export class Car {
   // 0..1 structural integrity
   integrity() {
     let dmg = 0;
-    const beams = this.body.beams;
+    const beams = this.structBeams;
     for (const b of beams) dmg += b.broken ? 1 : Math.min(1, Math.abs(b.rest / b.rest0 - 1) * 4);
     return Math.max(0, 1 - (dmg / beams.length) * 2.2);
   }

@@ -2,7 +2,7 @@
 
 A browser soft-body car crash sandbox.
 
-Every car is a truss of ~40 nodes and ~260 springy beams, with a real car body **rigged** to it. Beams that are overloaded bend **permanently** (plastic deformation) and beams stretched too far **snap**, so the bodies crumple, fold and shed wheels the harder you hit things. Press **V** to see the truss inside (X-ray) or the bare wires.
+Every car is a truss of ~40 nodes and ~260 springy beams, with a real car body **rigged** to it. Beams that are overloaded bend **permanently** (plastic deformation) and beams stretched too far **snap**, so the bodies crumple, fold and shed wheels the harder you hit things. Hoods, trunks and bumpers are **bolted on** and tear off in big hits; windows **shatter** when the frame around them bends. Press **V** to see the truss inside (X-ray) or the bare wires (bolts show in yellow).
 
 No build step — plain ES modules, with three.js bundled in `vendor/`.
 
@@ -27,7 +27,7 @@ then visit <http://localhost:8000>.
 | T | slow motion |
 | C | camera: chase / orbit / cinema |
 | V | view: model / x-ray / wires |
-| B | switch car (Sport, Hatchback, Coupe) |
+| B | switch car (Phoenix, Kiri, Fairheaven, Illinois) |
 | Mouse drag, wheel | orbit, zoom |
 | G | toggle auto slow-mo on big impacts |
 | M | mute |
@@ -57,7 +57,14 @@ Touch devices get on-screen buttons.
 `src/models.js` — rigging
 
 - A node lattice is fitted inside each body (width, hood/belt line, roofline are measured from the mesh).
-- Each mesh vertex is bound to its 8 nearest nodes with moving-least-squares affine weights. The fit is linear in the node positions, so weights are computed once and each frame a vertex is just a weighted sum of nodes. The body follows every dent and twist of the truss.
+- Each mesh vertex is bound to its 10 nearest nodes with moving-least-squares affine weights. The fit is linear in the node positions, so weights are computed once and each frame a vertex is just a weighted sum of nodes. The body follows every dent and twist of the truss.
+- The models come split into parts. The body and glass ride on the main truss; the hood, trunk and each bumper get their own small set of 5 nodes, skinned only to those, and bolted to the nearest truss nodes.
+
+`src/car.js` — detachable parts
+
+- Bolts are beams that break after a set distance of stretch, squash or permanent bend, or when the metal they are anchored to gets crushed. A panel that has lost most of its bolts tears off easily.
+- When the last bolt goes, the panel becomes its own body: it tumbles, slides and collides with everything, including the car it came from (once it has fallen clear).
+- A window shatters when a beam framing it snaps or bends past ~6%.
 
 `src/car.js`
 
@@ -74,7 +81,8 @@ src/car.js        car construction, tire model, AI driver
 src/scenarios.js  the five levels
 src/models.js     model loading, lattice fitting, skinning
 src/render3d.js   three.js renderer (rigged bodies, wheels, wire overlay)
-assets/cars.json  car meshes (converted from the CC0 pack below)
+assets/cars/      car meshes, one header (.json) + binary geometry (.bin) per car
+assets/tex/       shared car textures (webp)
 vendor/three/     three.js (MIT)
 src/audio.js      procedural engine + crash sounds (WebAudio)
 src/main.js       input, camera, HUD, game loop
@@ -82,5 +90,11 @@ src/main.js       input, camera, HUD, game loop
 
 ## Credits
 
-- Car models: [LOW POLY CAR 3D](https://opengameart.org/content/low-poly-car-3d) on OpenGameArt, **CC0** (public domain). Converted to `assets/cars.json`.
+- Car models by **Daniel Zhabotinsky**, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
+  - [Phoenix 455 '71 - Low poly model](https://sketchfab.com/3d-models/phoenix-455-71-low-poly-model-955edc733c6d44fabc0ad7c246a15896)
+  - [Kiri '86 - Low poly model](https://sketchfab.com/3d-models/kiri-86-low-poly-model-5c17c582ef9549798f694b660feea42a)
+  - [Fairheaven LT '80 - Low poly model](https://sketchfab.com/3d-models/fairheaven-lt-80-low-poly-model-e2678da920cc4be68dbc193727919ffb)
+  - [Illinois '90 - Low poly model](https://sketchfab.com/3d-models/illinois-90-low-poly-model-d604871eee5b4181bb298163b0b675b7)
+
+  Changes: converted to a compact binary format, re-oriented and grouped into parts, textures downsized to webp, badge meshes removed, paint recolored per car, and the meshes deformed at runtime by the physics.
 - Rendering: [three.js](https://threejs.org) r187, MIT license (`vendor/three/LICENSE`).
