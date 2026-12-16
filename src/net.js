@@ -7,6 +7,8 @@ import { Car } from './car.js';
 import { MODELS } from './models.js';
 
 const APP_ID = 'techbrology.github.io/wirecrash';
+// bump when cars or scenarios change in a way that breaks play between old and new copies of the game
+export const NET_VERSION = 3;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const newRoomCode = () => Array.from({ length: 6 }, () => CODE_CHARS[(Math.random() * CODE_CHARS.length) | 0]).join('');
 export const cleanCode = (s) => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -19,9 +21,21 @@ const Q = 0.002; // position resolution (m)
 // ---------------- transports ----------------
 // Each returns { selfId, action(name) -> { send(data, target?), on(fn(data, peerId)) }, onJoin(fn), onLeave(fn), leave() }
 
-async function trysteroTransport(code) {
+// Relay (TURN) servers: when a direct connection between two players is blocked by one of their
+// networks, the game traffic goes through one of these instead. Players who can connect directly still do.
+// Open Relay is a free public service; own credentials (e.g. a free metered.ca account) can be added here.
+export const TURN_SERVERS = [
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp', 'turns:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
+];
+
+async function trysteroTransport(code, onError) {
   const { joinRoom } = await import('../vendor/trystero/trystero.min.js');
-  const room = joinRoom({ appId: APP_ID, password: 'wirecrash-' + code, identity: 'none', maxUsers: 8 }, code);
+  const room = joinRoom({
+    appId: APP_ID, password: 'wirecrash-' + code, identity: 'none', maxUsers: 8,
+    relayConfig: { redundancy: 10 },   // ask more matchmaking relays, in case some are down
+    turnConfig: TURN_SERVERS,
+  }, code);
+  room.onError?.((e) => onError?.(e));
   const self = await room.getSelf();
   return {
     selfId: self.peerId,
@@ -255,7 +269,7 @@ export class Net {
     this.rank = create ? 0 : 1;
     this.joined = Date.now();
     this.hooks.status(local ? 'Connecting (local test)…' : 'Looking for players…');
-    this.t = local ? localTransport(code) : await trysteroTransport(code);
+    this.t = local ? localTransport(code) : await trysteroTransport(code, (e) => this.onNetError(e));
     this.selfId = this.t.selfId;
     this.peers.set(this.selfId, { name, rank: this.rank, joined: this.joined, self: true });
     const a = (n) => this.t.action(n);
@@ -270,7 +284,7 @@ export class Net {
     // the creator hosts at once; a joiner waits to hear from the room before deciding
     this.settled = create;
     this.electHost();
-    if (!create) setTimeout(() => { if (!this.settled) { this.settled = true; this.electHost(); this.hooks.status(this.peers.size > 1 ? null : 'Nobody here yet: you are hosting'); } }, 4000);
+    if (!create) setTimeout(() => { if (!this.settled) { this.settled = true; this.electHost(); this.hooks.status(this.peers.size > 1 ? null : 'Nobody found yet. Still looking (it can take ~20 s over the internet)…'); } }, 5000);
     if (create) this.hooks.status(null);
   }
 
@@ -281,12 +295,27 @@ export class Net {
     this.t = null; this.peers.clear(); this.metas.clear(); this.owned = [];
   }
 
-  helloMsg() { return { name: this.name, rank: this.rank, joined: this.joined }; }
+  // why a connection didn't happen, in words
+  onNetError(e) {
+    const code = e?.code || '';
+    console.warn('[wirecrash net]', code, e?.message || e);
+    if (this.peers.size > 1) return; // already playing with someone
+    if (code === 'peer-connect-failed') this.hooks.status('Found another player but could not connect: one of your networks blocks direct connections, and the relay server didn\'t get through either. Try another network (e.g. phone hotspot) on one side.');
+    else if (code === 'relay-failed') this.hooks.status('Could not reach the matchmaking relays. Check the internet connection, or an ad / tracker blocker may be blocking them.');
+    else if (code === 'room-full') this.hooks.status('That room is full (8 players).');
+    else if (code === 'handshake-failed' || code === 'decrypt-failed') this.hooks.status('Found a player but the handshake failed: make sure you both reloaded the page and use the same room code.');
+  }
+
+  helloMsg() { return { name: this.name, rank: this.rank, joined: this.joined, v: NET_VERSION }; }
 
   onHello(m, id) {
     const known = this.peers.has(id);
     this.peers.set(id, { ...(this.peers.get(id) || {}), name: String(m.name || 'player').slice(0, 16), rank: m.rank | 0, joined: +m.joined || 0 });
-    if (!known) { this.aHello.send(this.helloMsg(), id); for (const o of this.owned) this.aMeta.send(o.meta, id); }
+    if (!known) {
+      this.aHello.send(this.helloMsg(), id); for (const o of this.owned) this.aMeta.send(o.meta, id);
+      if ((m.v | 0) !== NET_VERSION) this.hooks.status(`${this.peers.get(id).name} has a ${(m.v | 0) < NET_VERSION ? 'older' : 'newer'} copy of the game: both of you reload the page.`);
+      else this.hooks.status(null);
+    }
     this.electHost();
     for (const r of this.remotes.values()) if (r.peerId === id && !r.car.isAI && r.car.name !== this.peers.get(id).name) r.car.name = this.peers.get(id).name;
   }
