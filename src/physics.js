@@ -39,7 +39,9 @@ export class Beam {
     this.breakS = o.breakS ?? 0.45;    // total stretch (vs. original) that snaps it
     this.breakC = o.breakC ?? 0;       // total compression that snaps it (0 = never)
     this.breakP = o.breakP ?? 0;       // permanent length change (m) that snaps it (0 = never)
-    this.bolt = !!o.bolt;              // holds a detachable part on
+    this.bolt = !!o.bolt;
+    this.pushOnly = !!o.pushOnly;      // a stop: only resists being squashed below its rest length
+    this.crush = o.crush ?? 0;         // anchor-crush strain that tears it out (bolts; 0 = default)              // holds a detachable part on
     this.minRatio = o.minRatio ?? 0.3;
     this.maxRatio = o.maxRatio ?? 1.4;
     this.internal = !!o.internal;      // render hint
@@ -245,6 +247,14 @@ export class World {
         const dx = B.x - A.x, dy = B.y - A.y, dz = B.z - A.z;
         const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
         if (len < 1e-9) continue;
+        if (b.pushOnly) {
+          // stops (e.g. where a hood rests): no plasticity, no breaking, push only
+          if (len >= b.rest) continue;
+          const c = (len - b.rest) / (len * (A.im + B.im + b.compliance * ih2));
+          A.x += dx * c * A.im; A.y += dy * c * A.im; A.z += dz * c * A.im;
+          B.x -= dx * c * B.im; B.y -= dy * c * B.im; B.z -= dz * c * B.im;
+          continue;
+        }
         if (first) {
           const strain = (len - b.rest) / b.rest;
           b.strain = strain;

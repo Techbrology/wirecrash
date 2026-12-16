@@ -1,12 +1,12 @@
 import { boxConvex, wedgeConvex, prismConvex } from './physics.js';
 import { Car, AIDriver } from './car.js';
 import { MODELS, MODEL_NAMES } from './models.js';
-import { buildCircuit } from './track.js';
+import { buildCircuit, CIRCUIT, OVAL, COUNTRY } from './track.js';
 import { Race, RaceDriver } from './race.js';
 export { MODEL_NAMES };
 
 export const COLORS = {
-  ai: ['#d4232b', '#f0a01e', '#1f9e4a', '#7d45d0', '#e6e6e6'],
+  ai: ['#d4232b', '#f0a01e', '#1f9e4a', '#7d45d0', '#e6e6e6', '#18a8b8', '#e0559a', '#2b2b30', '#9bc53d', '#c46a1b', '#f2d22e'],
   parked: ['#8b939c', '#c9c2b2', '#4f5a68', '#8c2f2f', '#2d3b55', '#d9d9d6', '#3f5f4a'],
 };
 export const PLAYER = { model: 'phoenix', color: '#1f6fff' };
@@ -24,12 +24,38 @@ function boundary(world, half, h = 1.6) {
 
 const parked = (world, x, z, yaw, y = 0) => { const i = parkedN++; return new Car(world, { x, z, y, yaw, color: COLORS.parked[i % COLORS.parked.length], model: pickModel(i), parked: true, name: 'parked', detail: 'std' }); };
 
-// grid slot k (0 = pole) behind the start line
-function gridSpot(path, k) {
+// grid slot k (0 = pole) behind the start line; `across` cars per row
+function gridSpot(path, k, across = 2) {
   const pts = path.pts, n = pts.length;
-  const p = pts[(n - 3 - Math.floor(k / 2) * 3 + n) % n];
-  const side = k % 2 ? -1 : 1;
-  return { x: p.x + p.nx * 3.6 * side, z: p.z + p.nz * 3.6 * side, yaw: Math.atan2(p.tx, p.tz) };
+  const row = Math.floor(k / across), col = k % across;
+  const p = pts[(n - 3 - row * 3 + n) % n];
+  const lat = across === 2 ? (col ? -3.6 : 3.6) : (1 - col) * (path.width / across + 0.4);
+  return { x: p.x + p.nx * lat, z: p.z + p.nz * lat, yaw: Math.atan2(p.tx, p.tz) };
+}
+
+// a race on a closed track: the player starts at the back of the grid
+function raceScenario({ key, name, blurb, track, width, rivals, laps, skill, across = 2 }) {
+  return {
+    key, name, blurb,
+    build(world, opts = {}) {
+      const path = buildCircuit(world, track, width);
+      // big grids: AI cars keep the standard truss so Fine mode stays smooth
+      const aiDetail = rivals > 5 ? { detail: 'std' } : {};
+      const cars = [];
+      for (let k = 0; k < rivals; k++) {
+        const g = gridSpot(path, k, across);
+        cars.push(new Car(world, { ...g, color: COLORS.ai[k % COLORS.ai.length], model: pickModel(k + 1), name: `rival ${k + 1}`, ...aiDetail }));
+      }
+      const player = playerCar(world, gridSpot(path, rivals, across));
+      const race = new Race(path, [...cars, player], { laps, player });
+      const lanes = across === 2 ? [1.5, -1.5] : [width / 4, 0, -width / 4];
+      const ais = cars.map((car, k) => new RaceDriver(car, race, {
+        skill: skill[0] + (skill[1] - skill[0]) * (rivals > 1 ? k / (rivals - 1) : 0),
+        lane: lanes[k % lanes.length],
+      }));
+      return { player, ais, race, goal: 'race' };
+    },
+  };
 }
 
 export const SCENARIOS = [
@@ -116,21 +142,16 @@ export const SCENARIOS = [
       return { player, ais, goal: 'derby' };
     },
   },
-  {
-    key: 'race',
-    name: 'Circuit Race',
-    blurb: 'Three laps against five rivals. Rubbing is racing.',
-    build(world) {
-      const path = buildCircuit(world);
-      const rivals = [];
-      for (let k = 0; k < 5; k++) {
-        const g = gridSpot(path, k);
-        rivals.push(new Car(world, { ...g, color: COLORS.ai[k], model: pickModel(k + 1), name: `rival ${k + 1}` }));
-      }
-      const player = playerCar(world, gridSpot(path, 5));
-      const race = new Race(path, [...rivals, player], { laps: 3, player });
-      const ais = rivals.map((car, k) => new RaceDriver(car, race, { skill: 0.9 + k * 0.025, lane: (k % 2 ? -1 : 1) * 1.5 }));
-      return { player, ais, race, goal: 'race' };
-    },
-  },
+  raceScenario({
+    key: 'race', name: 'Circuit Race', blurb: 'Three laps of a tight technical circuit against five rivals.',
+    track: CIRCUIT, width: 16, rivals: 5, laps: 3, skill: [0.9, 1.0],
+  }),
+  raceScenario({
+    key: 'oval', name: 'Oval Sprint', blurb: 'Easy: a wide, fast oval. Eight rivals, three abreast.',
+    track: OVAL, width: 22, rivals: 8, laps: 3, skill: [0.8, 0.92], across: 3,
+  }),
+  raceScenario({
+    key: 'country', name: 'Country Loop', blurb: 'Easy-medium: sweeping bends, eleven rivals, three laps.',
+    track: COUNTRY, width: 20, rivals: 11, laps: 3, skill: [0.82, 0.95], across: 3,
+  }),
 ];

@@ -34,8 +34,17 @@ export const TUNE = {
 // how far (m) a panel can be pulled or pushed off its mounts before a bolt lets go
 // permanent strain of the metal around a mount that tears the bolt out
 export const ANCHOR_CRUSH = 0.26;
+export const HINGE_BREAK = 0.4; // hinges are strong: they tear only in big hits
 export const PART_BREAK = { bumperF: 0.13, bumperR: 0.13, hood: 0.17, trunk: 0.17 };
 
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+// rotate point p about the axis through o with unit direction k (Rodrigues)
+function rotAbout(p, o, k, ang) {
+  const v = sub3(p, o), c = Math.cos(ang), s = Math.sin(ang), d = v[0] * k[0] + v[1] * k[1] + v[2] * k[2];
+  const x = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]];
+  return [0, 1, 2].map((i) => o[i] + v[i] * c + x[i] * s + k[i] * d * (1 - c));
+}
 const ldist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 export class Car {
@@ -161,17 +170,53 @@ export class Car {
     for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
       beams.push(body.addBeam(new Beam(nodes[i], nodes[j], { k: 1, yieldS: 0.04, plastic: 0.7, breakS: 2, maxRatio: 1.6, damp: 0.06, solid: i < 4 && j < 4, internal: j === 4 })));
     }
-    const part = { name, nodes, beams, bolts: [], attached: true, detachedBody: null };
-    for (const n of nodes) {
-      const near = shell.slice().sort((a, b) => ldist(a.local, n.local) - ldist(b.local, n.local)).slice(0, 2);
-      for (const m of near) {
-        const L = ldist(n.local, m.local), D = PART_BREAK[name];
-        const b = body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.12, plastic: 0.5, breakS: Math.max(0.15, D / L), breakC: Math.min(0.85, D / L), minRatio: 0.1, breakP: D * 0.5, damp: 0.08, internal: true, bolt: true }));
-        b.part = part;
-        b.onBreak = () => this.boltBroke(part);
-        part.bolts.push(b);
-        this.boltBeams.push(b);
+    const part = { name, nodes, beams, bolts: [], stops: [], latch: [], hinge: [], attached: true, detachedBody: null, lift: name === 'hood' };
+    const nearest = (n, k, filter = () => true) => shell.filter(filter).sort((a, b) => ldist(a.local, n.local) - ldist(b.local, n.local)).slice(0, k);
+    const bolt = (n, m, D, crush, list) => {
+      const L = ldist(n.local, m.local);
+      const b = body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.12, plastic: 0.5, breakS: Math.max(0.15, D / L), breakC: Math.min(0.85, D / L), minRatio: 0.1, breakP: D * 0.5, damp: 0.08, internal: true, bolt: true, crush }));
+      b.part = part;
+      b.onBreak = () => this.boltBroke(part);
+      part.bolts.push(b); list.push(b);
+      this.boltBeams.push(b);
+      return b;
+    };
+    const stop = (n, m, rest) => {
+      const b = body.addBeam(new Beam(n, m, { pushOnly: true, internal: true }));
+      b.rest = b.rest0 = rest;
+      b.part = part;
+      part.stops.push(b);
+      return b;
+    };
+
+    if (name === 'hood' || name === 'trunk') {
+      // a real hood: hinged at the two corners nearest the cabin, latched at the far edge
+      const corners = nodes.slice(0, 4);
+      const towardCabin = (n) => Math.abs(n.local[2]);
+      const sorted = corners.slice().sort((a, b) => towardCabin(a) - towardCabin(b));
+      const hinges = sorted.slice(0, 2), free = sorted.slice(2);
+      // hinge = a pinned point: three stiff links to the body
+      for (const n of hinges) for (const m of nearest(n, 3)) bolt(n, m, HINGE_BREAK, ANCHOR_CRUSH * 2.3, part.hinge);
+      // latch: the free edge, weak
+      for (const n of free) for (const m of nearest(n, 2)) bolt(n, m, PART_BREAK[name] * 0.5, ANCHOR_CRUSH * 0.55, part.latch);
+      // rest stops under the free edge so an unlatched panel lies on the body, not in the engine bay
+      for (const n of free) { const m = nearest(n, 1, (q) => q.local[1] < n.local[1] - 0.1)[0]; if (m) stop(n, m, ldist(n.local, m.local)); }
+      // opening limit (~80 degrees): the free edge comes to rest against the windshield / rear window
+      const [h0, h1] = hinges.map((q) => q.local);
+      const ax = norm3(sub3(h1, h0));
+      for (const n of free) {
+        let best = null;
+        for (const sgn of [1, -1]) {
+          const open = rotAbout(n.local, h0, ax, sgn * 1.4);
+          if (open[1] <= n.local[1]) continue; // must swing up
+          const m = nearest({ local: open }, 1, (q) => q.roof || q.local[1] > n.local[1])[0];
+          if (m) best = { m, rest: ldist(open, m.local) };
+        }
+        if (best && best.rest < ldist(n.local, best.m.local) - 0.05) stop(n, best.m, best.rest);
       }
+      part.free = free;
+    } else {
+      for (const n of nodes) for (const m of nearest(n, 2)) bolt(n, m, PART_BREAK[name], ANCHOR_CRUSH, part.latch);
     }
     this.parts[name] = part;
   }
@@ -191,6 +236,7 @@ export class Car {
     if (left.length <= part.bolts.length * 0.4) for (const b of left) { b.breakS *= 0.6; b.breakP *= 0.5; }
     if (left.length) return;
     part.attached = false;
+    for (const b of part.stops) b.broken = true;
     this.detachPending = this.detachPending || [];
     this.detachPending.push(part);
   }
@@ -210,7 +256,7 @@ export class Car {
         if (b.broken) continue;
         let dmg = crumple * 0.6;
         for (const sb of b.b.structBeams) { const d = Math.abs(sb.rest / sb.rest0 - 1); if (d > dmg) dmg = d; }
-        if (dmg > ANCHOR_CRUSH) this.snapBolt(b);
+        if (dmg > (b.crush || ANCHOR_CRUSH)) this.snapBolt(b);
       }
     }
     if (!this.detachPending || !this.detachPending.length) return;
@@ -220,7 +266,7 @@ export class Car {
       nb.part = part;
       for (const n of part.nodes) nb.addNode(n);
       for (const b of part.beams) nb.addBeam(b);
-      const ns = new Set(part.nodes), bs = new Set(part.beams.concat(part.bolts));
+      const ns = new Set(part.nodes), bs = new Set(part.beams.concat(part.bolts, part.stops));
       body.nodes = body.nodes.filter((n) => !ns.has(n));
       body.beams = body.beams.filter((b) => !bs.has(b));
       part.detachedBody = nb;
@@ -302,6 +348,14 @@ export class Car {
   }
 
   applyForces(h) {
+    // an unlatched hood catches the wind and flaps up at speed
+    const hood = this.parts.hood;
+    if (hood && hood.attached && hood.latch.length && hood.latch.every((b) => b.broken) && this.speed > 8) {
+      this.flutter = (this.flutter || 0) + h;
+      const a = 0.05 * this.speed * this.speed * (0.75 + 0.35 * Math.sin(this.flutter * 23) * Math.sin(this.flutter * 7.1));
+      const d = a * h * h, u = this.u;
+      for (const n of hood.free) { n.x += u.x * d; n.y += u.y * d; n.z += u.z * d; }
+    }
     const ctrl = this.ctrl;
     const F = this.f, R = this.r;
     if (this.u.y < 0.25) return; // on its side / roof: no traction

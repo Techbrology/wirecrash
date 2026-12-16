@@ -8,6 +8,18 @@ export const CIRCUIT = [
   [74, -146], [54, -196], [20, -214], [-4, -190],
 ];
 
+// easy: a wide oval with long straights and gentle constant-radius ends
+export const OVAL = [
+  [0, -110], [0, 0], [0, 110], [22, 162], [75, 182], [128, 162], [150, 110],
+  [150, 0], [150, -110], [128, -162], [75, -182], [22, -162],
+];
+
+// medium-easy: a flowing country loop, all sweeping bends
+export const COUNTRY = [
+  [0, -120], [0, -20], [4, 70], [34, 140], [100, 170], [170, 150], [210, 90],
+  [204, 22], [176, -30], [172, -96], [140, -160], [70, -190], [18, -172],
+];
+
 function catmull(p0, p1, p2, p3, t) {
   const t2 = t * t, t3 = t2 * t;
   return [0, 1].map((k) => 0.5 * (2 * p1[k] + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3));

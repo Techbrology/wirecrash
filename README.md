@@ -24,7 +24,7 @@ then visit <http://localhost:8000>.
 | Space | handbrake |
 | R | reset scenario |
 | Enter | back on your wheels (in a race: back on the track) |
-| 1 – 6 | pick scenario |
+| 1 – 8 | pick scenario |
 | T | slow motion |
 | C | camera: chase / orbit / cinema |
 | V | view: model / x-ray / wires |
@@ -45,6 +45,8 @@ Touch devices get on-screen buttons.
 4. **Mega Ramp** – launch into a stack of cars
 5. **Derby Arena** – four AI hunters; wreck them before they wreck you
 6. **Circuit Race** – three laps of a 1 km walled circuit against five AI rivals, with a countdown, lap times, positions and a minimap
+7. **Oval Sprint** (easy) – a wide 900 m oval, nine cars starting three abreast, gentler AI
+8. **Country Loop** (easy-medium) – a 950 m track of sweeping bends with twelve cars
 
 ## How the physics works
 
@@ -68,6 +70,7 @@ Touch devices get on-screen buttons.
 - Bolts are beams that break after a set distance of stretch, squash or permanent bend, or when the metal they are anchored to gets crushed. A panel that has lost most of its bolts tears off easily.
 - When the last bolt goes, the panel becomes its own body: it tumbles, slides and collides with everything, including the car it came from (once it has fallen clear).
 - A window shatters when a beam framing it snaps or bends past ~6%.
+- Hoods and trunks hang on hinge bolts at the cabin end and a latch at the far end. A hit can pop the latch so the hood flaps on its hinges (wind lifts it at speed), and only a hard hit tears the hinges off. Push-only stops keep a closed hood resting on the body and limit how far it can open.
 
 `src/car.js`
 
@@ -79,7 +82,7 @@ Touch devices get on-screen buttons.
 
 `src/race.js`, `src/track.js` — racing
 
-- The circuit is a closed Catmull-Rom spline resampled every 3 m, walled with short red/white barrier blocks. A uniform grid in the physics world keeps wall collisions cheap.
+- Each track is a closed Catmull-Rom spline resampled every 3 m, walled with short red/white barrier blocks. A uniform grid in the physics world keeps wall collisions cheap.
 - AI racers steer at a look-ahead point on their lane and plan speed from the tightest corner within braking distance (v = √(a·R)). They back out when stuck and are put back on the track if flipped.
 
 Particles: sparks (impacts, snapping beams, bodywork scraping the ground), tire smoke when sliding, dust and metal debris on impacts and torn-off panels, glass shards, and dark smoke from badly wrecked cars.
@@ -91,7 +94,7 @@ index.html        UI + styles
 src/physics.js    nodes, beams, world, colliders
 src/car.js        car construction, tire model, AI driver
 src/scenarios.js  the six levels
-src/track.js      race circuit: spline, waypoints, barriers
+src/track.js      race tracks (circuit, oval, country loop): spline, waypoints, barriers
 src/race.js       race rules (laps, positions) and the racing AI
 src/models.js     model loading, lattice fitting, skinning
 src/render3d.js   three.js renderer (rigged bodies, wheels, wire overlay)
