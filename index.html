@@ -1,6 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>
+  // online play needs a secure page (browsers switch off the crypto it uses on plain http): hop to https
+  if (location.protocol === 'http:' && !/^(localhost|127\.|\[::1\]|192\.168\.|10\.)/.test(location.hostname)) location.replace('https:' + location.href.slice(5));
+</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>WIRECRASH — soft-body wireframe car crashing</title>

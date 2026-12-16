@@ -268,6 +268,9 @@ export class Net {
     this.code = code; this.name = name;
     this.rank = create ? 0 : 1;
     this.joined = Date.now();
+    if (!local && !(globalThis.isSecureContext && globalThis.crypto?.subtle)) {
+      throw new Error('online play needs the secure https:// address of this page. Open it with https:// and try again.');
+    }
     this.hooks.status(local ? 'Connecting (local test)…' : 'Looking for players…');
     this.t = local ? localTransport(code) : await trysteroTransport(code, (e) => this.onNetError(e));
     this.selfId = this.t.selfId;
