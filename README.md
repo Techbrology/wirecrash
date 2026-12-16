@@ -31,7 +31,7 @@ then visit <http://localhost:8000>.
 | B | switch car (Phoenix, Kiri, Fairheaven, Illinois) |
 | F | truss detail: standard / fine (saved between visits) |
 | Mouse drag, wheel | orbit, zoom |
-| G | toggle auto slow-mo on big impacts |
+| G | auto slow-mo on big impacts (off by default, remembered) |
 | M | mute |
 | Softness slider | how squishy the cars are (saved between visits) |
 

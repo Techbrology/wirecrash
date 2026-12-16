@@ -583,8 +583,18 @@ export class Renderer {
     cam.position.set(c.x + (Math.random() - 0.5) * sh, c.y + (Math.random() - 0.5) * sh, c.z + (Math.random() - 0.5) * sh);
     cam.lookAt(c.tx, c.ty, c.tz);
     // sun follows the action
-    this.sun.position.set(c.tx + 30, c.ty + 60, c.tz + 20);
-    this.sun.target.position.set(c.tx, c.ty, c.tz);
+    // move the shadow area in whole shadow-map texels (in the light's own frame) so shadow edges don't shimmer
+    const L = this._lb || (this._lb = (() => {
+      const d = new THREE.Vector3(30, 60, 20).normalize();
+      const rt = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), d).normalize();
+      return { d, rt, up: new THREE.Vector3().crossVectors(d, rt) };
+    })());
+    const sc = this.sun.shadow.camera, texel = (sc.right - sc.left) / this.sun.shadow.mapSize.x;
+    const tv = new THREE.Vector3(c.tx, c.ty, c.tz);
+    const a = Math.round(tv.dot(L.rt) / texel) * texel, b = Math.round(tv.dot(L.up) / texel) * texel, dd = tv.dot(L.d);
+    tv.copy(L.rt).multiplyScalar(a).addScaledVector(L.up, b).addScaledVector(L.d, dd);
+    this.sun.target.position.copy(tv);
+    this.sun.position.copy(tv).addScaledVector(L.d, Math.hypot(30, 60, 20));
 
     this.gl.render(this.scene, cam);
   }

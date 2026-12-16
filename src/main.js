@@ -5,7 +5,6 @@ import { Renderer } from './render3d.js';
 import { loadModels, MODEL_INFO } from './models.js';
 import { Sound } from './audio.js';
 
-const STEP = 1 / 60;
 const $ = (id) => document.getElementById(id);
 
 const canvas = $('view');
@@ -21,7 +20,7 @@ const S = {
   particles: [],
   fx: [],
   paused: false,
-  slowmo: false, autoSlow: 0, autoSlowEnabled: true,
+  slowmo: false, autoSlow: 0, autoSlowEnabled: localStorage.getItem('wirecrash.autoslow') === '1', // off unless turned on with G
   camMode: 'chase',
   camYaw: 0, orbit: 0, pitch: 0.32, dist: 10,
   dragging: false,
@@ -49,6 +48,7 @@ function load(i) {
   S.orbit = 0;
   const p = S.player;
   S.camYaw = Math.atan2(p.f.x, p.f.z);
+  S.camSnap = true;
   renderer.cam.x = p.pos.x - p.f.x * 10; renderer.cam.y = 4; renderer.cam.z = p.pos.z - p.f.z * 10;
   document.querySelectorAll('#tabs button').forEach((b, k) => b.classList.toggle('on', k === S.scen));
   $('scen-name').textContent = SCENARIOS[S.scen].name;
@@ -78,7 +78,7 @@ addEventListener('keydown', (e) => {
     case 'KeyV': flashHint(`View: ${renderer.cycleView()}`); break;
     case 'KeyF': setDetail(DETAIL.value === 'fine' ? 'std' : 'fine'); flashHint(`Truss: ${DETAIL.value === 'fine' ? 'fine' : 'standard'}`); break;
     case 'KeyB': pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]); break;
-    case 'KeyG': S.autoSlowEnabled = !S.autoSlowEnabled; flashHint(`Auto slow-mo ${S.autoSlowEnabled ? 'on' : 'off'}`); break;
+    case 'KeyG': S.autoSlowEnabled = !S.autoSlowEnabled; localStorage.setItem('wirecrash.autoslow', S.autoSlowEnabled ? '1' : '0'); flashHint(`Auto slow-mo ${S.autoSlowEnabled ? 'on' : 'off'}`); break;
     default:
       if (/^Digit[1-9]$/.test(e.code)) { const n = +e.code.slice(5) - 1; if (n < SCENARIOS.length) load(n); }
   }
@@ -139,9 +139,9 @@ function flashHint(t) { const h = $('hint'); h.textContent = t; h.classList.add(
 // ---------------- simulation tick ----------------
 function timeScale() { return S.slowmo ? 0.2 : S.autoSlow > 0 ? 0.25 : 1; }
 
-function tick(realDt) {
+// advance the game by dt seconds of game time (a whole number of physics substeps)
+function tick(dt, realDt = dt) {
   const ts = timeScale();
-  const dt = STEP * ts;
   const p = S.player;
   const c = p.ctrl;
   c.throttle = keys.has('up') ? 1 : 0;
@@ -234,7 +234,7 @@ function emitFx(dt) {
     // tire smoke
     for (const w of car.wheels) {
       if (w.slip < 3.5 || !w.node.contact) continue;
-      if (Math.random() > Math.min(1, (w.slip - 3) * 0.18)) continue;
+      if (Math.random() > Math.min(1, (w.slip - 3) * 0.18 * dt * 60)) continue;
       const n = w.node;
       puff({ x: n.x, y: 0.15, z: n.z, vx: car.vel.x * 0.25, vz: car.vel.z * 0.25 }, 'smoke', 1, 1.2);
     }
@@ -243,14 +243,14 @@ function emitFx(dt) {
       if (!n.contact || n.links <= 0) continue;
       const vx = (n.x - n.px) / h, vy = (n.y - n.py) / h, vz = (n.z - n.pz) / h;
       const sp = Math.hypot(vx, vy, vz);
-      if (sp < 4 || Math.random() > 0.35) continue;
+      if (sp < 4 || Math.random() > 0.65 * dt * 60) continue;
       const P = S.particles;
       for (let i = 0; i < 2 && P.length < 600; i++) P.push({ x: n.x - n.nx * n.r, y: n.y - n.ny * n.r + 0.03, z: n.z - n.nz * n.r,
         vx: vx * 0.7 + rnd(3), vy: Math.random() * 2.5, vz: vz * 0.7 + rnd(3), life: 0.15 + Math.random() * 0.3 });
     }
     // a badly wrecked car smokes from the engine bay
     const integ = car.integrity();
-    if (integ < 0.4 && Math.random() < (0.4 - integ) * 1.2) {
+    if (integ < 0.4 && Math.random() < (0.4 - integ) * 1.2 * dt * 60) {
       let x = 0, y = 0, z = 0, k = 0;
       for (const n of car.frontRow) { x += n.x; y += n.y; z += n.z; k++; }
       if (k) puff({ x: x / k, y: y / k + 0.4, z: z / k, vx: car.vel.x * 0.5, vz: car.vel.z * 0.5 }, 'wreck', 1, 0.6);
@@ -284,9 +284,11 @@ function trackImpact(dt, ts) {
   for (let i = S.hist.length - 1; i >= 0; i--) { total += S.hist[i].dt; if (total > 0.35) { S.hist.splice(0, i); break; } }
   const n = S.hist.length;
   if (n < 4) return;
-  // accel over ~3 ticks to smooth jitter
-  const a = S.hist[n - 1], b = S.hist[n - 4];
-  let span = 0; for (let i = n - 3; i < n; i++) span += S.hist[i].dt;
+  // accel over the last ~50 ms of game time (independent of frame rate)
+  const a = S.hist[n - 1];
+  let span = 0, j = n - 1;
+  while (j > 0 && span < 0.05) { span += S.hist[j].dt; j--; }
+  const b = S.hist[j];
   const g = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) / span / 9.81;
   if (!S.impact && g > 9) {
     let pre = 0; for (const h of S.hist) pre = Math.max(pre, h.s);
@@ -316,7 +318,12 @@ function angLerp(a, b, t) { let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI
 
 function updateCamera(realDt) {
   const p = S.player, cam = renderer.cam;
-  const pos = p.pos;
+  // follow a smoothed point, not the raw center of the wobbling soft body
+  const T = S.camT || (S.camT = { x: p.pos.x, y: p.pos.y, z: p.pos.z });
+  if (S.camSnap) { T.x = p.pos.x; T.y = p.pos.y; T.z = p.pos.z; S.camSnap = false; }
+  const kt = 1 - Math.exp(-realDt * 14);
+  T.x += (p.pos.x - T.x) * kt; T.y += (p.pos.y - T.y) * (1 - Math.exp(-realDt * 6)); T.z += (p.pos.z - T.z) * kt;
+  const pos = T;
   if (S.camMode === 'cinema') {
     // fixed tripod that relocates when the car gets far away
     if (!S.tripod || Math.hypot(S.tripod.x - pos.x, S.tripod.z - pos.z) > 45) {
@@ -327,7 +334,7 @@ function updateCamera(realDt) {
   } else {
     const heading = Math.atan2(p.f.x, p.f.z);
     if (S.camMode === 'chase') {
-      if (p.speedAbs > 1 || Math.abs(angLerp(S.camYaw, heading, 1) - S.camYaw) > 0.01) S.camYaw = angLerp(S.camYaw, heading, Math.min(1, realDt * 3));
+      if (p.speedAbs > 1 || Math.abs(angLerp(S.camYaw, heading, 1) - S.camYaw) > 0.01) S.camYaw = angLerp(S.camYaw, heading, 1 - Math.exp(-realDt * 3));
       if (!S.dragging) S.orbit *= Math.pow(0.25, realDt);
     }
     const yaw = (S.camMode === 'chase' ? S.camYaw : 0) + S.orbit;
@@ -335,7 +342,7 @@ function updateCamera(realDt) {
     const tx = pos.x - Math.sin(yaw) * d * Math.cos(S.pitch);
     const tz = pos.z - Math.cos(yaw) * d * Math.cos(S.pitch);
     const ty = Math.max(0.6, pos.y + d * Math.sin(S.pitch) + 0.6);
-    const k = Math.min(1, realDt * 8);
+    const k = 1 - Math.exp(-realDt * 8);
     cam.x += (tx - cam.x) * k; cam.y += (ty - cam.y) * k; cam.z += (tz - cam.z) * k;
   }
   cam.tx = pos.x; cam.ty = pos.y + 0.6; cam.tz = pos.z;
@@ -431,14 +438,19 @@ function updateHUD(realDt) {
 
 // ---------------- main loop ----------------
 let last = performance.now(), acc = 0;
+const MAX_FRAME = 0.1;
 function frame(now) {
-  const real = Math.min(0.1, (now - last) / 1000);
+  const real = Math.min(MAX_FRAME, (now - last) / 1000);
   last = now;
   if (!S.paused) {
-    acc += real;
-    let n = 0;
-    while (acc >= STEP && n < 3) { tick(STEP); acc -= STEP; n++; }
-    if (n === 3) acc = 0;
+    // step the physics by this frame's own duration (in whole 720 Hz substeps), so the car moves
+    // the same amount every frame at any refresh rate: no stutter against the camera
+    const h = S.world.h;
+    acc += real * timeScale();
+    let n = Math.floor(acc / h + 1e-6);
+    acc -= n * h;
+    if (n > 48) { n = 48; acc = 0; } // slow machine: let time slow down rather than spiral
+    if (n > 0) tick(n * h, real);
   }
   updateCamera(real);
   renderer.draw(S.world, S.cars, S.particles, { player: S.player, fx: S.fx });
