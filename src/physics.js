@@ -20,6 +20,7 @@ export class Node {
     this.body = null;
     this.contact = false;
     this.nx = 0; this.ny = 1; this.nz = 0; // last contact normal
+    this.jn = 0;               // normal push from contacts this substep (m of velocity*h): load = mass*jn/h^2
     this.links = 0;            // intact beams attached
     // set by car.js (declared here so every node has the same shape, which keeps the hot loops fast)
     this.local = null; this.g = null; this.part = null; this.wheel = false; this.roof = false; this.structBeams = null;
@@ -231,7 +232,7 @@ export class World {
         const vx = (n.x - n.px) * damp, vy = (n.y - n.py) * damp, vz = (n.z - n.pz) * damp;
         n.px = n.x; n.py = n.y; n.pz = n.z;
         n.x += vx; n.y += vy + g; n.z += vz;
-        n.contact = false;
+        n.contact = false; n.jn = 0;
       }
     }
   }
@@ -331,6 +332,7 @@ export class World {
   contactResponse(n, nx, ny, nz, depth) {
     let vx = n.x - n.px, vy = n.y - n.py, vz = n.z - n.pz;
     const vn = vx * nx + vy * ny + vz * nz;
+    n.jn += depth + (vn < 0 ? -vn : 0);
     if (vn < 0) { n.px += nx * vn; n.py += ny * vn; n.pz += nz * vn; vx -= nx * vn; vy -= ny * vn; vz -= nz * vn; }
     const vn2 = vx * nx + vy * ny + vz * nz;
     const tx = vx - nx * vn2, ty = vy - ny * vn2, tz = vz - nz * vn2;

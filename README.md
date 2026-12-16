@@ -33,6 +33,7 @@ then visit <http://localhost:8000>.
 | Mouse drag, wheel | orbit, zoom |
 | G | auto slow-mo on big impacts (off by default, remembered) |
 | M | mute |
+| Volume slider | 50 is normal, 100 is as loud as it goes (a limiter keeps it from crackling); saved between visits |
 | Softness slider | how squishy the cars are (saved between visits) |
 
 Touch devices get on-screen buttons.
@@ -75,15 +76,17 @@ Touch devices get on-screen buttons.
 `src/car.js`
 
 - Four wheel nodes hang off the chassis on softer "suspension" beams.
-- A simple tire model works on each wheel's cluster of nodes: it removes lateral slip and applies drive/brake force, limited by a friction circle (so you can slide and drift).
-- Each tire's grip follows the weight it carries (front/rear split from the center of mass), with a slight bias to the rear so the car understeers at the limit instead of spinning. The handbrake still kicks the tail out.
+- A tire model works on each wheel's cluster of nodes. Sideways grip follows a **slip-angle curve**: it builds as the tire slips, peaks at about 7°, then falls to ~78% once the tire is sliding. So the car takes a set in corners, and a slide is progressive and can be caught. Drive and brake force share a friction circle with cornering.
+- **Weight transfer is measured, not assumed.** Each tire's load comes from how hard the ground pushes on its wheel node, so braking loads the nose, accelerating loads the tail, cornering loads the outside wheels, and a wheel in the air has no grip. Grip rises a little less than load (load sensitivity). A slight rear bias keeps the car stable at the limit; the handbrake still kicks the tail out.
+- **Crash damage changes the alignment.** Each wheel's direction is fitted from where it and its mounts sit compared with the undamaged car, so a bent corner toes its wheel and the car pulls to one side. AI drivers steer against the pull.
+- Full steering lock shrinks with speed to the angle that just reaches peak grip, and opens up for countersteer when the tail is out.
 - If a wheel's beams all snap, that wheel stops driving.
 - **Truss detail.** *Standard* is a 3×2×5 box plus roof (~60 nodes, ~350 beams). *Fine* halves the spacing: 5×3×9 plus a roof grid (~170 nodes, ~1,400 beams), with the same total mass and the beams softened so it crashes like the standard car but dents in finer detail. It costs about twice the physics time; parked cars always use the standard truss.
 
 `src/race.js`, `src/track.js` — racing
 
 - Each track is a closed Catmull-Rom spline resampled every 3 m, walled with short red/white barrier blocks. A uniform grid in the physics world keeps wall collisions cheap.
-- AI racers steer at a look-ahead point on their lane and plan speed from the tightest corner within braking distance (v = √(a·R)). They back out when stuck and are put back on the track if flipped.
+- AI racers steer at a look-ahead point on their lane and plan speed from the tightest corner within braking distance (v = √(a·R)). They brake for slower cars ahead in their lane, drive more carefully once damaged, take a slow lap after the flag instead of parking on the line, back out when stuck and are put back on the track if flipped.
 
 Particles: sparks (impacts, snapping beams, bodywork scraping the ground), tire smoke when sliding, dust and metal debris on impacts and torn-off panels, glass shards, and dark smoke from badly wrecked cars.
 

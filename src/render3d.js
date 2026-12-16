@@ -490,7 +490,7 @@ export class Renderer {
       const H = new THREE.Vector3(), U = new THREE.Vector3(u.x, u.y, u.z), A = new THREE.Vector3(), U2 = new THREE.Vector3();
       car.wheels.forEach((w, i) => {
         const mesh = v.wheels[i], n = w.node;
-        const ang = w.front && n.links > 0 ? car.steerAngle : 0;
+        const ang = n.links > 0 ? w.ang : 0;
         const ca = Math.cos(ang), sa = Math.sin(ang);
         H.set(f.x * ca - r.x * sa, f.y * ca - r.y * sa, f.z * ca - r.z * sa);
         A.crossVectors(U, H).normalize();

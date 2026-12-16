@@ -82,7 +82,8 @@ export class RaceDriver {
     ctrl.handbrake = 0;
     if (!race.running) { ctrl.throttle = 0; ctrl.brake = 0; ctrl.handbrake = 1; return; }
     const e = race.entry(c);
-    if (c.integrity() < 0.12 || e.time != null) { ctrl.throttle = 0; ctrl.brake = 0; ctrl.handbrake = 1; ctrl.steer = 0; return; }
+    if (c.integrity() < 0.12) { ctrl.throttle = 0; ctrl.brake = 0; ctrl.handbrake = 1; ctrl.steer = 0; return; }
+    const done = e.time != null; // finished: a slow lap out of the way instead of stopping on the racing line
     // flipped, or stuck for a long time: back onto the track
     this.flipT = c.u.y < 0.3 ? (this.flipT || 0) + dt : 0;
     this.lostT = c.speedAbs < 2 ? (this.lostT || 0) + dt : 0;
@@ -94,7 +95,23 @@ export class RaceDriver {
     const look = Math.round((5 + v * 0.42) / step);
     const p = pts[wrap(e.idx + look, n)];
     this.phase += dt * 0.15;
-    const lane = this.lane + Math.sin(this.phase) * 0.8;
+    const half = race.path.width / 2 - 1.6;
+    const lane = done ? Math.sign(this.lane || 1) * half : this.lane + Math.sin(this.phase) * 0.8;
+
+    // traffic: don't run into a slower car ahead in our lane
+    const p0 = pts[e.idx];
+    const myOff = (c.pos.x - p0.x) * p0.nx + (c.pos.z - p0.z) * p0.nz;
+    const aBrake = TUNE.mu * GRAVITY * 0.5;
+    let follow = Infinity;
+    for (const o of race.entries) {
+      if (o === e || o.car.integrity() < 0.05) continue;
+      const gap = wrap(o.idx - e.idx, n) * step;
+      if (gap <= 0 || gap > 10 + v * 1.4) continue;
+      const oc = o.car, ov = oc.vel.x * c.f.x + oc.vel.z * c.f.z;
+      if (ov > v - 0.5) continue;
+      const oOff = (oc.pos.x - p0.x) * p0.nx + (oc.pos.z - p0.z) * p0.nz;
+      if (Math.abs(oOff - myOff) < 2.3) follow = Math.min(follow, Math.sqrt(Math.max(0, ov) ** 2 + 2 * aBrake * Math.max(0, gap - 7)));
+    }
     const tx = p.x + p.nx * lane, tz = p.z + p.nz * lane;
     const dx = tx - c.pos.x, dz = tz - c.pos.z;
     const ahead = dx * c.f.x + dz * c.f.z, right = dx * c.r.x + dz * c.r.z;
@@ -105,11 +122,13 @@ export class RaceDriver {
       ctrl.throttle = 0; ctrl.brake = 1; ctrl.steer = -Math.sign(ang) || 1;
       return;
     }
-    ctrl.steer = Math.max(-1, Math.min(1, ang * 2.6));
+    // steer against any pull from bent wheels, like a driver would
+    ctrl.steer = Math.max(-1, Math.min(1, ang * 2.6 - c.toeBias() / c.steerLock()));
 
     // speed: the slowest corner within braking range sets the pace
-    const aLat = TUNE.mu * GRAVITY * 0.74 * this.skill, aBrake = TUNE.mu * GRAVITY * 0.5;
-    let target = TUNE.vmax;
+    // a bent car is driven more carefully
+    const aLat = TUNE.mu * GRAVITY * 0.74 * this.skill * (0.7 + 0.3 * Math.min(1, c.integrity() / 0.9));
+    let target = Math.min(done ? 12 : TUNE.vmax, follow);
     const range = Math.min(n - 1, Math.ceil((v * v / (2 * aBrake) + 25) / step));
     for (let k = 1; k <= range; k++) {
       const q = pts[wrap(e.idx + k, n)];

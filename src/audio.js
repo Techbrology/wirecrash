@@ -3,6 +3,7 @@ export class Sound {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.volume = 0.5;   // slider 0..1; 0.5 = normal, 1 = as loud as it goes
     this.lastCrash = 0;
   }
 
@@ -11,9 +12,16 @@ export class Sound {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = (this.ctx = new AC());
+    // master volume -> limiter -> soft clip: turned all the way up it is very loud but never crackles
     this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.55;
-    this.master.connect(ctx.destination);
+    this.master.gain.value = this.level();
+    const lim = ctx.createDynamicsCompressor();
+    lim.threshold.value = -4; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.12;
+    const clip = ctx.createWaveShaper();
+    const curve = new Float32Array(1025);
+    for (let i = 0; i < curve.length; i++) { const x = (i / 512 - 1) * 1.5; curve[i] = Math.tanh(x) / Math.tanh(1.5); }
+    clip.curve = curve;
+    this.master.connect(lim); lim.connect(clip); clip.connect(ctx.destination);
 
     // engine
     this.engGain = ctx.createGain(); this.engGain.gain.value = 0;
@@ -32,9 +40,21 @@ export class Sound {
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
   }
 
+  // gain for the current slider position: below half it fades out, above half it adds up to +24 dB into the limiter
+  level() {
+    if (this.muted) return 0;
+    const v = this.volume;
+    return v <= 0.5 ? 0.55 * (v / 0.5) ** 2 : 0.55 * Math.pow(10, ((v - 0.5) / 0.5) * 24 / 20);
+  }
+
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.master) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.03);
+  }
+
   setMuted(m) {
     this.muted = m;
-    if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.55, this.ctx.currentTime, 0.05);
+    if (this.master) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, 0.05);
   }
 
   engine(speed, throttle, timeScale) {

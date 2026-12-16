@@ -72,7 +72,7 @@ addEventListener('keydown', (e) => {
     case 'Enter': recover(); break;
     case 'KeyT': S.slowmo = !S.slowmo; break;
     case 'KeyC': S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); break;
-    case 'KeyM': sound.setMuted(!sound.muted); flashHint(sound.muted ? 'Sound off' : 'Sound on'); break;
+    case 'KeyM': sound.setMuted(!sound.muted); flashHint(sound.muted ? 'Sound off' : 'Sound on'); showVol(); break;
     case 'KeyP': S.paused = !S.paused; break;
     case 'KeyH': $('help').classList.toggle('hide'); break;
     case 'KeyV': flashHint(`View: ${renderer.cycleView()}`); break;
@@ -472,6 +472,22 @@ softEl.addEventListener('input', () => {
   localStorage.setItem('wirecrash.softness', SOFTNESS.value);
 });
 softEl.addEventListener('change', () => softEl.blur());
+
+// volume slider (persists): 50 = normal, 100 = as loud as it goes
+const volEl = $('vol');
+const showVol = () => { $('volval').textContent = sound.muted ? 'MUTED' : +volEl.value === 100 ? 'MAX' : volEl.value; };
+const savedVol = parseFloat(localStorage.getItem('wirecrash.volume'));
+if (!isNaN(savedVol)) volEl.value = Math.round(savedVol * 100);
+sound.setVolume(volEl.value / 100);
+showVol();
+volEl.addEventListener('input', () => {
+  if (sound.muted) sound.setMuted(false);
+  sound.setVolume(volEl.value / 100);
+  localStorage.setItem('wirecrash.volume', sound.volume);
+  showVol();
+});
+volEl.addEventListener('change', () => volEl.blur());
+volEl.addEventListener('pointerup', () => volEl.blur());
 softEl.addEventListener('pointerup', () => softEl.blur());
 
 // truss detail (persists; rebuilds the scenario)

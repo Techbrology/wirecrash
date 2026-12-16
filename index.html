@@ -39,7 +39,7 @@
   #inttrack { height: 6px; background: rgba(255, 255, 255, 0.08); margin-top: 5px; border-radius: 3px; overflow: hidden; }
   #intbar { height: 100%; width: 100%; background: var(--cyan); transition: width 0.15s, background 0.3s; box-shadow: 0 0 10px currentColor; }
 
-  #soft { pointer-events: auto; width: 100%; margin: 6px 0 0; accent-color: var(--cyan); cursor: pointer; }
+  #soft, #vol { pointer-events: auto; width: 100%; margin: 6px 0 0; accent-color: var(--cyan); cursor: pointer; }
   #cars { display: flex; gap: 4px; margin-top: 5px; }
   #cars button { pointer-events: auto; flex: 1; font: inherit; font-size: 10.5px; color: var(--ink); background: rgba(255,255,255,0.05); border: 1px solid var(--line); padding: 5px 4px; border-radius: 3px; cursor: pointer; }
   #cars button.on, .seg button.on { border-color: var(--cyan); color: var(--cyan); }
@@ -127,6 +127,8 @@
   <div id="inttrack"><div id="intbar"></div></div>
   <div class="label"><span>SOFTNESS</span><span id="softval">55</span></div>
   <input id="soft" type="range" min="0" max="100" value="55">
+  <div class="label"><span>VOLUME</span><span id="volval">50</span></div>
+  <input id="vol" type="range" min="0" max="100" value="50">
   <div class="label"><span>TRUSS</span><span>F</span></div>
   <div id="detail" class="seg"><button data-d="std">STANDARD</button><button data-d="fine">FINE</button></div>
   <div class="label"><span>CAR</span><span>B</span></div>

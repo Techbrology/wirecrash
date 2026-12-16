@@ -25,7 +25,11 @@ export const TUNE = {
   reverse: 7,
   vrev: 10,
   mu: 1.0,         // tire friction coefficient
-  latKill: 0.35,   // fraction of lateral slip removed per substep (before friction limit)
+  latKill: 0.35,   // most of the sideways slip one substep may remove (keeps the tire stable)
+  peakSlip: 0.12,  // slip angle (rad, ~7 deg) where a tire grips hardest
+  slideGrip: 0.78, // grip left when the tire is sliding well past the peak
+  loadSens: 0.1,   // tires grip a little less per kg as load rises (load transfer costs grip)
+  toeGain: 0.75,   // how much a bent corner steers its wheel
   maxSteer: 0.55,
   gripFront: 0.94,
   gripRear: 1.08,
@@ -116,7 +120,7 @@ export class Car {
         if (d <= reach * 0.9) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
         if (d <= reach * 0.7) cluster.push(m);
       }
-      return { node: n, front, corner, cluster, spin: 0, side: Math.sign(lx), slip: 0, scale: 1, grip: 1 };
+      return { node: n, front, corner, cluster, spin: 0, side: Math.sign(lx), slip: 0, scale: 1, grip: 1, load0: 1, load: 1, rest: null, toe: 0, ang: 0 };
     });
 
     // detachable panels: a small node set per part, bolted to the shell
@@ -149,6 +153,9 @@ export class Car {
       const load = (M * (w.front ? fracF : 1 - fracF)) / 2;
       w.scale = load / cm;
       w.grip = w.front ? TUNE.gripFront : TUNE.gripRear; // slight understeer bias: the tail stays planted
+      w.load0 = w.load = load * GRAVITY;
+      // where the wheel and its mounts sit in the car's (right, forward) plane: bent mounts steer the wheel
+      w.rest = w.cluster.map((m) => [-m.local[0], m.local[2]]);
     }
 
     this.pos = { x, y, z }; this.vel = { x: 0, y: 0, z: 0 };
@@ -287,6 +294,7 @@ export class Car {
       n.z = n.pz = z - l[0] * s + l[2] * c;
     }
     this.steerAngle = 0;
+    for (const w of this.wheels) w.load = w.load0;
     this.updateFrame();
   }
 
@@ -342,9 +350,55 @@ export class Car {
   }
 
   updateSteering(dt) {
-    const target = this.ctrl.steer * TUNE.maxSteer / (1 + Math.abs(this.speed) / 16);
+    // full lock at speed = the angle that just reaches peak tire grip, so holding a key turns as hard as the tires allow
+    let lock = this.steerLock();
+    // countersteer: when the tail is out, let the wheels point along the slide
+    const V = this.vel, vf = V.x * this.f.x + V.y * this.f.y + V.z * this.f.z, vr = V.x * this.r.x + V.y * this.r.y + V.z * this.r.z;
+    const beta = Math.abs(vf) > 3 ? Math.atan2(vr, Math.abs(vf)) : 0;
+    if (this.ctrl.steer * beta < 0) lock = Math.min(TUNE.maxSteer, lock + Math.abs(beta));
+    const target = this.ctrl.steer * lock;
     this.steerAngle += (target - this.steerAngle) * Math.min(1, dt * 10);
-    for (const w of this.wheels) w.spin += (this.speed * dt) / w.node.r;
+    for (const w of this.wheels) { w.spin += (this.speed * dt) / w.node.r; this.measureToe(w, dt); }
+  }
+
+  // full lock at the current speed (radians)
+  steerLock() {
+    const v = Math.max(4, Math.abs(this.speed));
+    return Math.min(TUNE.maxSteer, (this.wheelbase * TUNE.mu * GRAVITY) / (v * v) + TUNE.peakSlip * 1.15);
+  }
+
+  // how far bent wheels steer the car on their own (front toe steers, rear toe counter-steers)
+  toeBias() {
+    let f = 0, nf = 0, r = 0, nr = 0;
+    for (const w of this.wheels) { if (w.node.links <= 0) continue; if (w.front) { f += w.toe; nf++; } else { r += w.toe; nr++; } }
+    return (nf ? f / nf : 0) - (nr ? r / nr : 0);
+  }
+
+  // a corner that got bent in a crash turns its wheel: fit the rotation of the wheel and its mounts
+  // against their rest layout (in the car's right/forward plane), smoothed so suspension flex averages out
+  measureToe(w, dt) {
+    const F = this.f, R = this.r, cl = w.cluster, rest = w.rest;
+    let cx = 0, cz = 0, rx = 0, rz = 0, k = 0;
+    const cur = this._toeBuf || (this._toeBuf = []);
+    for (let i = 0; i < cl.length; i++) {
+      const n = cl[i];
+      const a = n.x * R.x + n.y * R.y + n.z * R.z, b = n.x * F.x + n.y * F.y + n.z * F.z;
+      cur[2 * i] = a; cur[2 * i + 1] = b;
+      const wt = i === 0 ? 3 : 1; // the wheel node itself counts most
+      cx += a * wt; cz += b * wt; rx += rest[i][0] * wt; rz += rest[i][1] * wt; k += wt;
+    }
+    cx /= k; cz /= k; rx /= k; rz /= k;
+    let sc = 0, sd = 0;
+    for (let i = 0; i < cl.length; i++) {
+      const wt = i === 0 ? 3 : 1;
+      const pa = rest[i][0] - rx, pb = rest[i][1] - rz, qa = cur[2 * i] - cx, qb = cur[2 * i + 1] - cz;
+      sd += (pa * qa + pb * qb) * wt; sc += (pa * qb - pb * qa) * wt;
+    }
+    let toe = Math.atan2(sc, sd) * TUNE.toeGain;
+    toe = Math.abs(toe) < 0.012 ? 0 : toe - Math.sign(toe) * 0.012; // ignore tiny flex
+    toe = Math.max(-0.35, Math.min(0.35, toe));
+    w.toe += (toe - w.toe) * Math.min(1, dt / 0.4);
+    if (!(w.toe === w.toe)) w.toe = 0;
   }
 
   applyForces(h) {
@@ -362,10 +416,16 @@ export class Car {
     for (const w of this.wheels) {
       const n = w.node;
       const scale = w.scale;
-      const maxBase = TUNE.mu * w.grip * GRAVITY * h * scale;
+      // load from the ground push on the wheel last substep (weight transfer, bumps, airborne wheels)
+      const Ln = (n.mass * n.jn) / (h * h);
+      w.load += (Ln - w.load) * Math.min(1, h / 0.03);
+      const kL = Math.max(0, Math.min(2.5, w.load / w.load0));
+      const loadGrip = kL * (1 - TUNE.loadSens * (kL - 1));
+      const maxBase = TUNE.mu * w.grip * GRAVITY * h * scale * loadGrip;
       w.slip = 0;
+      w.ang = (w.front ? this.steerAngle : 0) + w.toe;
       if (!n.contact || n.links <= 0) continue;
-      const ang = w.front ? this.steerAngle : 0;
+      const ang = w.ang;
       const ca = Math.cos(ang), sa = Math.sin(ang);
       let hx = F.x * ca - R.x * sa, hy = F.y * ca - R.y * sa, hz = F.z * ca - R.z * sa;
       const nx = n.nx, ny = n.ny, nz = n.nz;
@@ -399,9 +459,12 @@ export class Car {
       const hand = (ctrl.handbrake > 0 && !w.front) || this.parked;
       if (hand) dvf = -vf * 0.5;
       const maxDv = maxBase * (hand && !this.parked ? 0.3 : hand ? 0.55 : 1);
-      let dvl = -vl * TUNE.latKill * (hand ? 0.3 : 1);
+      // slip-angle tire curve: grip builds with slip, peaks near 7 degrees, then falls off to a slide
+      const alpha = Math.atan2(Math.abs(vl), Math.max(Math.abs(vf), 4));
+      const curve = alpha < TUNE.peakSlip ? Math.sin((Math.PI / 2) * (alpha / TUNE.peakSlip))
+        : TUNE.slideGrip + (1 - TUNE.slideGrip) * Math.exp(-(alpha - TUNE.peakSlip) / 0.2);
+      let dvl = -Math.sign(vl) * Math.min(curve * maxDv, Math.abs(vl) * TUNE.latKill * (hand ? 0.3 : 1));
       // friction circle, lateral grip first
-      if (Math.abs(dvl) > maxDv) dvl = Math.sign(dvl) * maxDv;
       const rem = Math.sqrt(Math.max(0, maxDv * maxDv - dvl * dvl));
       if (Math.abs(dvf) > rem) dvf = Math.sign(dvf) * rem;
 
@@ -453,7 +516,7 @@ export class AIDriver {
       ctrl.throttle = 0; ctrl.brake = 1; ctrl.steer = -Math.sign(ang);
       return;
     }
-    ctrl.steer = Math.max(-1, Math.min(1, ang * 2.2));
+    ctrl.steer = Math.max(-1, Math.min(1, ang * 2.2 - c.toeBias() / c.steerLock()));
     ctrl.throttle = this.maxThrottle * (Math.abs(ang) > 1.4 ? 0.55 : 1);
     ctrl.brake = 0;
     if (c.speedAbs < 1.5) this.stuck += dt; else this.stuck = 0;
