@@ -4,6 +4,7 @@ import { SOFTNESS, DETAIL } from './car.js';
 import { Renderer } from './render3d.js';
 import { loadModels, MODEL_INFO } from './models.js';
 import { Sound } from './audio.js';
+import { Net, newRoomCode, cleanCode, PLAYER_COLORS } from './net.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,20 +27,36 @@ const S = {
   dragging: false,
   hist: [], impact: null,
   started: false,
+  net: null, spawn: null,
 };
 
 // ---------------- scenarios ----------------
+// the online session, when it is up and knows who hosts
+const online = () => (S.net && S.net.connected && S.net.settled && S.net.hostId ? S.net : null);
+
 function load(i) {
   S.scen = (i + SCENARIOS.length) % SCENARIOS.length;
+  const net = online();
   const world = new World();
-  const res = SCENARIOS[S.scen].build(world);
+  PLAYER.color = PLAYER_COLORS[net ? net.slot % PLAYER_COLORS.length : 0];
+  const res = SCENARIOS[S.scen].build(world, net ? net.buildOpts() : null);
+  for (const a of res.ais) a.car.isAI = true;
   S.world = world;
   S.player = res.player;
   S.ais = res.ais;
   S.goal = res.goal;
   S.race = res.race || null;
-  setupRaceHUD();
   S.cars = world.bodies.filter((b) => b.car).map((b) => b.car);
+  S.spawn = { x: S.player.pos.x, z: S.player.pos.z, yaw: Math.atan2(S.player.f.x, S.player.f.z) };
+  if (net) {
+    S.player.name = net.name;
+    if (net.isHost) { net.scen = S.scen; net.gridBase = res.gridBase ?? null; }
+    else if (S.race) { const t = net.hostRaceTime(); if (t != null) S.race.t = t; }
+    // the player's car is always index 0; the host also sends the AI and parked cars
+    net.setOwned(net.isHost ? [S.player, ...S.cars.filter((c) => c !== S.player)] : [S.player]);
+    if (net.isHost) net.sendRoster();
+  }
+  setupRaceHUD();
   S.particles.length = 0;
   S.fx.length = 0;
   S.hist.length = 0;
@@ -56,6 +73,27 @@ function load(i) {
   $('toast').classList.remove('show');
 }
 
+// pick a scenario: online only the host can, and it restarts everyone
+function choose(i) {
+  const net = online();
+  if (!net) return load(i);
+  if (!net.isHost) { flashHint('The host picks the scenario'); return; }
+  net.gen = (net.gen + 1) & 0xffff;
+  load(i);
+}
+
+// R: offline restart; online the host restarts everyone, a guest goes back to their start spot
+function resetKey() {
+  const net = online();
+  if (!net || net.isHost) return choose(S.scen);
+  const s = S.spawn;
+  S.player.respawn(s.x, s.z, s.yaw);
+  S.camSnap = true;
+}
+
+// truss / car changes rebuild the scenario: a guest only rebuilds their own side
+function rebuild() { const net = online(); if (net && !net.isHost) load(S.scen); else choose(S.scen); }
+
 // ---------------- input ----------------
 const keys = new Set();
 const KEYMAP = {
@@ -68,19 +106,20 @@ addEventListener('keydown', (e) => {
   const k = KEYMAP[e.code];
   if (k) { keys.add(k); e.preventDefault(); return; }
   switch (e.code) {
-    case 'KeyR': load(S.scen); break;
+    case 'KeyR': resetKey(); break;
     case 'Enter': recover(); break;
-    case 'KeyT': S.slowmo = !S.slowmo; break;
+    case 'KeyT': if (online()) flashHint('No slow-mo online'); else S.slowmo = !S.slowmo; break;
     case 'KeyC': S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); break;
     case 'KeyM': sound.setMuted(!sound.muted); flashHint(sound.muted ? 'Sound off' : 'Sound on'); showVol(); break;
-    case 'KeyP': S.paused = !S.paused; break;
+    case 'KeyP': if (!online()) S.paused = !S.paused; break;
+    case 'KeyO': toggleMp(); break;
     case 'KeyH': $('help').classList.toggle('hide'); break;
     case 'KeyV': flashHint(`View: ${renderer.cycleView()}`); break;
     case 'KeyF': setDetail(DETAIL.value === 'fine' ? 'std' : 'fine'); flashHint(`Truss: ${DETAIL.value === 'fine' ? 'fine' : 'standard'}`); break;
     case 'KeyB': pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]); break;
     case 'KeyG': S.autoSlowEnabled = !S.autoSlowEnabled; localStorage.setItem('wirecrash.autoslow', S.autoSlowEnabled ? '1' : '0'); flashHint(`Auto slow-mo ${S.autoSlowEnabled ? 'on' : 'off'}`); break;
     default:
-      if (/^Digit[1-9]$/.test(e.code)) { const n = +e.code.slice(5) - 1; if (n < SCENARIOS.length) load(n); }
+      if (/^Digit[1-9]$/.test(e.code)) { const n = +e.code.slice(5) - 1; if (n < SCENARIOS.length) choose(n); }
   }
 });
 addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) keys.delete(k); });
@@ -110,7 +149,7 @@ document.querySelectorAll('[data-k]').forEach((b) => {
 });
 document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
   const a = b.dataset.act;
-  if (a === 'reset') load(S.scen);
+  if (a === 'reset') resetKey();
   if (a === 'slow') S.slowmo = !S.slowmo;
   if (a === 'recover') recover();
   if (a === 'view') flashHint(`View: ${renderer.cycleView()}`);
@@ -122,7 +161,7 @@ function buildTabs() {
   SCENARIOS.forEach((s, i) => {
     const b = document.createElement('button');
     b.innerHTML = `<span>${i + 1}</span>${s.name}`;
-    b.addEventListener('click', () => { start(); load(i); b.blur(); });
+    b.addEventListener('click', () => { start(); choose(i); b.blur(); });
     tabs.appendChild(b);
   });
 }
@@ -137,7 +176,7 @@ let hintTimer = 0;
 function flashHint(t) { const h = $('hint'); h.textContent = t; h.classList.add('show'); clearTimeout(hintTimer); hintTimer = setTimeout(() => h.classList.remove('show'), 1200); }
 
 // ---------------- simulation tick ----------------
-function timeScale() { return S.slowmo ? 0.2 : S.autoSlow > 0 ? 0.25 : 1; }
+function timeScale() { if (online()) return 1; return S.slowmo ? 0.2 : S.autoSlow > 0 ? 0.25 : 1; }
 
 // advance the game by dt seconds of game time (a whole number of physics substeps)
 function tick(dt, realDt = dt) {
@@ -153,6 +192,7 @@ function tick(dt, realDt = dt) {
 
   for (const ai of S.ais) ai.update(dt);
   for (const car of S.cars) car.updateSteering(dt);
+  if (S.net) S.net.preStep(dt);
   S.world.step(dt);
   for (const car of S.cars) { car.flushDetached(); car.updateFrame(); }
   if (S.race && S.started) S.race.update(dt);
@@ -404,7 +444,7 @@ function updateRaceHUD() {
     const b = $('board');
     if (!b.classList.contains('show')) b.classList.add('show');
     b.innerHTML = `<b>${pos === 1 ? 'YOU WIN' : 'FINISHED P' + pos}</b>` + order.map((e, i) =>
-      `<div class="${e === me ? 'me' : ''}"><span>P${i + 1}</span><i style="background:${e.car.color}"></i>${e === me ? 'YOU' : e.car.name.toUpperCase()}<em>${e.time != null ? fmt(e.time) : e.car.integrity() < 0.12 ? 'WRECKED' : 'RUNNING'}</em></div>`).join('') + '<small>R to race again</small>';
+      `<div class="${e === me ? 'me' : ''}"><span>P${i + 1}</span><i style="background:${e.car.color}"></i>${e === me ? 'YOU' : e.car.name.toUpperCase()}<em>${e.time != null ? fmt(e.time) : e.car.integrity() < 0.12 ? 'WRECKED' : 'RUNNING'}</em></div>`).join('') + (online() && !online().isHost ? '<small>Waiting for the host to restart</small>' : '<small>R to race again</small>');
     return `Finished P${pos} of ${n} · ${fmt(me.time)}`;
   }
   if (race.t < 0) return 'Get ready…';
@@ -429,8 +469,9 @@ function updateHUD(realDt) {
   $('slowmo').textContent = S.slowmo ? 'SLOW-MO' : 'IMPACT CAM';
   let goal = S.goal;
   if (goal === 'derby') {
-    const wrecked = S.ais.filter((a) => a.car.integrity() < 0.12).length;
-    goal = integ < 0.12 ? 'You are wrecked. Press R to retry.' : wrecked === S.ais.length ? 'Arena cleared! Press R to go again.' : `Hunters wrecked: ${wrecked} / ${S.ais.length}`;
+    const hunters = S.cars.filter((c) => c.isAI);
+    const wrecked = hunters.filter((c) => c.integrity() < 0.12).length;
+    goal = integ < 0.12 ? 'You are wrecked. Press R to retry.' : hunters.length && wrecked === hunters.length ? 'Arena cleared! Press R to go again.' : `Hunters wrecked: ${wrecked} / ${hunters.length}`;
   }
   if (goal === 'race') goal = updateRaceHUD();
   $('goal').textContent = goal;
@@ -452,9 +493,11 @@ function frame(now) {
     if (n > 48) { n = 48; acc = 0; } // slow machine: let time slow down rather than spiral
     if (n > 0) tick(n * h, real);
   }
+  if (S.net) S.net.postFrame(real);
   updateCamera(real);
   renderer.draw(S.world, S.cars, S.particles, { player: S.player, fx: S.fx });
   updateHUD(real);
+  updateLabels();
   const p = S.player;
   sound.engine(p.speed, p.ctrl.throttle, timeScale());
   requestAnimationFrame(frame);
@@ -495,7 +538,7 @@ function setDetail(d) {
   DETAIL.value = d;
   localStorage.setItem('wirecrash.detail', d);
   document.querySelectorAll('#detail button').forEach((b) => b.classList.toggle('on', b.dataset.d === d));
-  load(S.scen);
+  rebuild();
 }
 document.querySelectorAll('#detail button').forEach((b) => b.addEventListener('click', () => { start(); setDetail(b.dataset.d); b.blur(); }));
 DETAIL.value = localStorage.getItem('wirecrash.detail') === 'fine' ? 'fine' : 'std';
@@ -506,7 +549,7 @@ function pickCar(name) {
   PLAYER.model = name;
   localStorage.setItem('wirecrash.car', name);
   document.querySelectorAll('#cars button').forEach((b) => b.classList.toggle('on', b.dataset.car === name));
-  load(S.scen);
+  rebuild();
 }
 for (const name of MODEL_NAMES) {
   const b = document.createElement('button');
@@ -521,9 +564,111 @@ for (const name of MODEL_NAMES) {
   document.querySelectorAll('#cars button').forEach((b) => b.classList.toggle('on', b.dataset.car === PLAYER.model));
 }
 
+// ---------------- online ----------------
+const params = new URLSearchParams(location.search);
+const LOCAL_NET = params.get('net') === 'local'; // same-browser test transport
+const mpEl = $('mp');
+$('mpname').value = localStorage.getItem('wirecrash.name') || '';
+function toggleMp(show = !mpEl.classList.contains('show')) { mpEl.classList.toggle('show', show); if (show) updateMpUI(); }
+function setMpStatus(t) { $('mpstatus').textContent = t || ''; }
+function playerName() {
+  const n = $('mpname').value.trim().slice(0, 16) || 'player ' + ((Math.random() * 900 + 100) | 0);
+  $('mpname').value = n; localStorage.setItem('wirecrash.name', n);
+  return n;
+}
+function roomLink(code) {
+  const u = new URL(location.href);
+  u.search = ''; u.searchParams.set('room', code);
+  if (LOCAL_NET) u.searchParams.set('net', 'local');
+  return u.toString();
+}
+async function goOnline(code, create) {
+  start();
+  if (S.net) leaveOnline();
+  const net = (S.net = new Net({
+    world: () => S.world,
+    humans: () => S.cars.filter((c) => c === S.player || c.human),
+    addCar: (car) => { S.cars.push(car); if (S.race) S.race.addCar(car); },
+    removeCar: (car) => { S.cars = S.cars.filter((c) => c !== car); if (S.race) S.race.removeCar(car); },
+    onRoster: () => load(net.scen),
+    restart: () => { net.gen = (net.gen + 1) & 0xffff; load(S.scen); },
+    onPlayers: () => updateMpUI(),
+    status: setMpStatus,
+  }));
+  net.raceT = () => (S.race ? S.race.t : null);
+  history.replaceState(null, '', roomLink(code));
+  updateMpUI();
+  try {
+    await net.join(code, { create, name: playerName(), local: LOCAL_NET });
+  } catch (err) {
+    console.error(err);
+    setMpStatus('Could not connect: ' + (err?.message || err));
+    S.net = null; updateMpUI();
+    return;
+  }
+  if (create) choose(S.scen); // host: restart the current scenario with everyone's slots
+  updateMpUI();
+}
+function leaveOnline() {
+  if (!S.net) return;
+  S.net.leave();
+  S.net = null;
+  const u = new URL(location.href); u.searchParams.delete('room'); history.replaceState(null, '', u.toString());
+  setMpStatus('');
+  load(S.scen);
+  updateMpUI();
+}
+function updateMpUI() {
+  const net = S.net, on = !!(net && net.connected);
+  $('mp-out').style.display = on ? 'none' : '';
+  $('mp-in').style.display = on ? '' : 'none';
+  $('onlinebtn').textContent = on ? `ROOM ${net.code} · ${net.peers.size} PLAYER${net.peers.size === 1 ? '' : 'S'}` : 'PLAY ONLINE';
+  $('onlinebtn').classList.toggle('on', on);
+  if (!on) return;
+  $('mproom').textContent = net.code;
+  $('mplink').value = roomLink(net.code);
+  $('mpplayers').innerHTML = net.playerList().map((p) =>
+    `<div><i style="background:${PLAYER_COLORS[(p.slot ?? 0) % PLAYER_COLORS.length]}"></i>${escapeHtml(p.name)}${p.self ? ' (you)' : ''}${p.host ? '<em>HOST</em>' : ''}</div>`).join('');
+}
+const escapeHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+$('onlinebtn').addEventListener('click', () => { start(); toggleMp(); $('onlinebtn').blur(); });
+$('mpclose').addEventListener('click', () => toggleMp(false));
+$('mpcreate').addEventListener('click', () => goOnline(newRoomCode(), true));
+$('mpjoin').addEventListener('click', () => { const c = cleanCode($('mpcode').value); if (c.length < 4) { setMpStatus('Type the room code your friend sent you'); return; } goOnline(c, false); });
+$('mpcode').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('mpjoin').click(); });
+$('mpleave').addEventListener('click', leaveOnline);
+$('mpcopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('mplink').value); flashHint('Link copied'); } catch { $('mplink').select(); }
+});
+{
+  const code = cleanCode(params.get('room'));
+  if (code) { $('mpcode').value = code; toggleMp(true); setMpStatus('Press JOIN to play in room ' + code); }
+}
+
+// names over other players' cars
+const labelBox = $('labels'), labelEls = new Map();
+function updateLabels() {
+  const seen = new Set();
+  if (S.net) for (const car of S.cars) {
+    if (!car.human || car === S.player) continue;
+    seen.add(car);
+    let el = labelEls.get(car);
+    if (!el) { el = document.createElement('div'); el.className = 'tag'; labelBox.appendChild(el); labelEls.set(car, el); }
+    const sp = renderer.project(car.pos.x, car.pos.y + 1.6, car.pos.z);
+    const d = Math.hypot(car.pos.x - renderer.cam.x, car.pos.z - renderer.cam.z);
+    if (!sp || d > 160) { el.style.display = 'none'; continue; }
+    el.style.display = '';
+    el.textContent = car.name;
+    el.style.borderColor = car.color;
+    el.style.transform = `translate(${sp[0].toFixed(0)}px, ${sp[1].toFixed(0)}px) translate(-50%, -100%)`;
+    el.style.opacity = d > 90 ? 0.55 : 1;
+  }
+  for (const [car, el] of labelEls) if (!seen.has(car)) { el.remove(); labelEls.delete(car); }
+}
+
 buildTabs();
 load(0);
 requestAnimationFrame(frame);
 
 // debug/test hook
-window.__wirecrash = { S, load, keys, renderer, tick };
+window.__wirecrash = { S, load, keys, renderer, tick, goOnline, leaveOnline, choose };

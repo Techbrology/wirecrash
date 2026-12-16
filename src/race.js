@@ -23,12 +23,21 @@ export class Race {
     this.player = player;
     this.t = -3.5;            // countdown, race starts at 0
     this.finished = [];       // cars in finishing order
-    const n = path.pts.length;
-    this.entries = cars.map((car) => {
-      const g = nearest(path.pts, car.pos.x, car.pos.z, 0, n, n);
-      // cars behind the line start on "lap 0" so crossing it begins lap 1
-      return { car, idx: g.i, lap: g.i > n / 2 ? 0 : 1, half: false, time: null, best: null, lapStart: 0, off: g.d };
-    });
+    this.entries = cars.map((car) => this.makeEntry(car));
+  }
+
+  makeEntry(car) {
+    const n = this.path.pts.length;
+    const g = nearest(this.path.pts, car.pos.x, car.pos.z, 0, n, n);
+    // cars behind the line start on "lap 0" so crossing it begins lap 1
+    return { car, idx: g.i, lap: g.i > n / 2 ? 0 : 1, half: false, time: null, best: null, lapStart: 0, off: g.d };
+  }
+
+  // multiplayer: other players' cars join and leave
+  addCar(car) { if (!this.entry(car)) this.entries.push(this.makeEntry(car)); }
+  removeCar(car) {
+    this.entries = this.entries.filter((e) => e.car !== car);
+    this.finished = this.finished.filter((e) => e.car !== car);
   }
 
   get running() { return this.t >= 0; }

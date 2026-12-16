@@ -42,6 +42,7 @@ export async function loadModels(base = 'assets/', io = null) {
       const verts = model.chunks.filter((c) => c.part === p).map((c) => c.pos);
       if (verts.length) model.parts[p] = { nodes: partNodes(p, verts) };
     }
+    model.key = name;
     MODELS[name] = model;
   }));
   return MODELS;

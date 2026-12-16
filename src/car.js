@@ -168,7 +168,21 @@ export class Car {
     this.structBeams = body.beams.filter((b) => !b.bolt && !(b.a.part || b.b.part));
     for (const n of shell) n.structBeams = [];
     for (const b of this.structBeams) { if (b.a.wheel || b.b.wheel) continue; if (b.a.structBeams) b.a.structBeams.push(b); if (b.b.structBeams) b.b.structBeams.push(b); }
+    // multiplayer: every node and beam in build order (stable across machines), owner info
+    this.allNodes = body.nodes.slice();
+    this.allBeams = body.beams.slice();
+    this.remote = null;   // set on a car another player drives: it follows their snapshots
+    this.isAI = false;
+    this.uid = (Math.random() * 0x7fffffff) | 0;
     this.setSoftness(SOFTNESS.value);
+  }
+
+  // take the car out of its world (multiplayer: a player left)
+  destroy() {
+    const w = this.world, mine = new Set([this.body]);
+    for (const p of Object.values(this.parts)) if (p.detachedBody) mine.add(p.detachedBody);
+    w.bodies = w.bodies.filter((b) => !mine.has(b));
+    w.controllers = w.controllers.filter((c) => c !== this);
   }
 
   addPart(name, pd, mk, shell, body) {
@@ -257,6 +271,7 @@ export class Car {
         if (nb && nb.ignore && !this.shell.some((s) => part.nodes.some((n) => (n.x - s.x) ** 2 + (n.y - s.y) ** 2 + (n.z - s.z) ** 2 < 0.25))) nb.ignore = null;
         continue;
       }
+      if (this.remote) continue; // a remote car's bolts break when its owner says so
       let crumple = 0;
       for (const b of part.beams) crumple = Math.max(crumple, Math.abs(b.rest / b.rest0 - 1));
       for (const b of part.bolts) {
@@ -350,6 +365,11 @@ export class Car {
   }
 
   updateSteering(dt) {
+    if (this.remote) {
+      this.steerAngle = this.remote.steer;
+      for (const w of this.wheels) { w.spin += (this.speed * dt) / w.node.r; this.measureToe(w, dt); }
+      return;
+    }
     // full lock at speed = the angle that just reaches peak tire grip, so holding a key turns as hard as the tires allow
     let lock = this.steerLock();
     // countersteer: when the tail is out, let the wheels point along the slide
@@ -402,6 +422,7 @@ export class Car {
   }
 
   applyForces(h) {
+    if (this.remote) { this.remote.pull(h); return; }
     // an unlatched hood catches the wind and flaps up at speed
     const hood = this.parts.hood;
     if (hood && hood.attached && hood.latch.length && hood.latch.every((b) => b.broken) && this.speed > 8) {
@@ -477,6 +498,7 @@ export class Car {
 
   // 0..1 structural integrity
   integrity() {
+    if (this.remote) return this.remote.integ; // the owner's number
     let dmg = 0;
     const beams = this.structBeams;
     for (const b of beams) dmg += b.broken ? 1 : Math.min(1, Math.abs(b.rest / b.rest0 - 1) * 4);

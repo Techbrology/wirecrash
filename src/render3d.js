@@ -525,12 +525,25 @@ export class Renderer {
     }
   }
 
+  // screen position of a world point: [x, y] in CSS pixels, or null if behind the camera
+  project(x, y, z) {
+    const v = (this._pv || (this._pv = new THREE.Vector3())).set(x, y, z).project(this.camera);
+    if (v.z > 1) return null;
+    const r = this.gl.domElement.getBoundingClientRect();
+    return [r.left + (v.x * 0.5 + 0.5) * r.width, r.top + (-v.y * 0.5 + 0.5) * r.height];
+  }
+
   draw(world, cars, particles, opts = {}) {
     if (world !== this.world) this.buildWorld(world);
     for (const car of cars) {
       let v = this.carViews.get(car);
       if (!v) { v = this.makeCar(car); this.carViews.set(car, v); }
       this.updateCar(v, particles);
+    }
+    // cars that left (multiplayer)
+    if (this.carViews.size > cars.length) {
+      const live = new Set(cars);
+      for (const [car, v] of this.carViews) if (!live.has(car)) { this.disposeCar(v); this.carViews.delete(car); }
     }
     // sparks
     let k = 0;

@@ -24,6 +24,7 @@ export class Node {
     this.links = 0;            // intact beams attached
     // set by car.js (declared here so every node has the same shape, which keeps the hot loops fast)
     this.local = null; this.g = null; this.part = null; this.wheel = false; this.roof = false; this.structBeams = null;
+    this.ri = 0; // index in its car's allNodes (multiplayer snapshots)
   }
 }
 
@@ -62,6 +63,7 @@ export class Body {
     this.maxX = 0; this.maxY = 0; this.maxZ = 0;
     this.brokenCount = 0;
     this.car = null; this.part = null; this.ignore = null;
+    this.touchT = -1; // world time of the last contact with another body
   }
   addNode(n) { n.body = this; this.nodes.push(n); return n; }
   addBeam(b) { this.beams.push(b); return b; }
@@ -376,8 +378,8 @@ export class World {
     for (const q of A.nodes) if (inBox(q)) ca.push(q);
     for (const q of B.nodes) if (inBox(q)) cb.push(q);
     if (!ca.length || !cb.length) return;
-    const hit = this._hit || (this._hit = { v: 0, x: 0, y: 0, z: 0 });
-    hit.v = 0;
+    const hit = this._hit || (this._hit = { v: 0, x: 0, y: 0, z: 0, n: 0 });
+    hit.v = 0; hit.n = 0;
     // joint vs joint
     for (const p of ca) {
       for (let k = 0; k < cb.length; k++) {
@@ -412,6 +414,7 @@ export class World {
           p.x += tx * f * p.im; p.y += ty * f * p.im; p.z += tz * f * p.im;
           q.x -= tx * f * q.im; q.y -= ty * f * q.im; q.z -= tz * f * q.im;
         }
+        hit.n++;
         const imp = -vn / h;
         if (imp > hit.v) { hit.v = imp; hit.x = p.x + nx * p.hr; hit.y = p.y + ny * p.hr; hit.z = p.z + nz * p.hr; }
       }
@@ -419,6 +422,7 @@ export class World {
     // joints vs wires (beams are capsules), both ways
     this.nodesVsBeams(ca, B, box, h, hit);
     this.nodesVsBeams(cb, A, box, h, hit);
+    if (hit.n) A.touchT = B.touchT = this.time;
     if (hit.v > 6 && this.events.length < 256) this.events.push({ type: 'car', x: hit.x, y: hit.y, z: hit.z, speed: hit.v, body: A, other: B });
   }
 
@@ -457,6 +461,7 @@ export class World {
         const rvy = (p.y - p.py) - wa * (a.y - a.py) - wc * (c.y - c.py);
         const rvz = (p.z - p.pz) - wa * (a.z - a.pz) - wc * (c.z - c.pz);
         const vn = rvx * nx + rvy * ny + rvz * nz;
+        hit.n++;
         const l = (R - d) / w;
         const lp = l * p.im, la = l * wa * a.im, lc = l * wc * c.im;
         p.x += nx * lp; p.y += ny * lp; p.z += nz * lp; p.px += nx * lp; p.py += ny * lp; p.pz += nz * lp;

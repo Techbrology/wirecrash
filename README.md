@@ -33,6 +33,7 @@ then visit <http://localhost:8000>.
 | Mouse drag, wheel | orbit, zoom |
 | G | auto slow-mo on big impacts (off by default, remembered) |
 | M | mute |
+| O | play online (create or join a room) |
 | Volume slider | 50 is normal, 100 is as loud as it goes (a limiter keeps it from crackling); saved between visits |
 | Softness slider | how squishy the cars are (saved between visits) |
 
@@ -49,7 +50,22 @@ Touch devices get on-screen buttons.
 7. **Oval Sprint** (easy) – a wide 900 m oval, nine cars starting three abreast, gentler AI
 8. **Country Loop** (easy-medium) – a 950 m track of sweeping bends with twelve cars
 
-## How the physics works
+## Playing online
+
+Press **O** (or **PLAY ONLINE** in the left panel), pick a name and **create a room**. Send the link (or the 6-letter code) to friends; up to 8 players.
+
+- The host (whoever made the room) picks the scenario with 1–8 or the tabs, and **R** restarts it for everyone. Guests' **R** puts them back at their start spot.
+- Every scenario works online. The host's machine runs the AI racers, derby hunters and parked cars; in races humans fill the back of the grid and the AI fills the rest.
+- If the host leaves, the next player takes over and the scenario restarts.
+- No slow-mo or pause online.
+
+**How it works, with no game server.** Browsers find each other through public Nostr relays ([Trystero](https://github.com/dmotz/trystero), bundled in `vendor/`), then talk directly over WebRTC. Each player simulates their own car and sends all its node positions about 20 times a second (≈12 KB/s per car). Everyone else's car shows up as a real soft body pulled toward those snapshots (shown ~0.1 s behind), so you can ram it and both cars dent. The pull is a gentle steer (at most ~3 g), so in a crash the contact forces win and the car reacts with its real mass; afterwards it drifts back to its owner's version. Broken beams and torn-off panels are copied from the owner.
+
+Limits: some strict networks (certain mobile carriers, school or office Wi-Fi) block direct peer-to-peer connections, and a hidden or minimized tab stops sending (the browser pauses it). Two players never see exactly the same crash: each sees it from their own side, about a tenth of a second apart.
+
+For testing on one machine, add `?net=local` to the URL: tabs in the same browser then connect over a BroadcastChannel instead of the internet.
+
+
 
 `src/physics.js`
 
@@ -99,11 +115,13 @@ src/car.js        car construction, tire model, AI driver
 src/scenarios.js  the six levels
 src/track.js      race tracks (circuit, oval, country loop): spline, waypoints, barriers
 src/race.js       race rules (laps, positions) and the racing AI
+src/net.js        online play: rooms, host, car snapshots, remote cars
 src/models.js     model loading, lattice fitting, skinning
 src/render3d.js   three.js renderer (rigged bodies, wheels, wire overlay)
 assets/cars/      car meshes, one header (.json) + binary geometry (.bin) per car
 assets/tex/       shared car textures (webp)
 vendor/three/     three.js (MIT)
+vendor/trystero/  Trystero 0.27 peer-to-peer rooms, bundled (MIT)
 src/audio.js      procedural engine + crash sounds (WebAudio)
 src/main.js       input, camera, HUD, game loop
 ```
@@ -118,3 +136,4 @@ src/main.js       input, camera, HUD, game loop
 
   Changes: converted to a compact binary format, re-oriented and grouped into parts, textures downsized to webp, badge meshes removed, paint recolored per car, and the meshes deformed at runtime by the physics.
 - Rendering: [three.js](https://threejs.org) r187, MIT license (`vendor/three/LICENSE`).
+- Online rooms: [Trystero](https://github.com/dmotz/trystero) 0.27 by Dan Motzenbecker, MIT license (`vendor/trystero/LICENSE`).
