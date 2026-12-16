@@ -128,6 +128,56 @@ export function boxConvex(cx, cy, cz, hx, hy, hz, yaw = 0, grounded = true) {
   return new Convex(planes, verts, BOX_EDGES, 'block');
 }
 
+// Box with arbitrary unit axes ex, ey, ez (for pieces of a sloping road, rails and blocks on it)
+export function orientedBoxConvex(c, ex, ey, ez, hx, hy, hz, kind = 'block') {
+  const P = (a, b, d) => [c[0] + ex[0] * a + ey[0] * b + ez[0] * d, c[1] + ex[1] * a + ey[1] * b + ez[1] * d, c[2] + ex[2] * a + ey[2] * b + ez[2] * d];
+  const verts = [];
+  for (const sy of [-1, 1]) for (const sz of [-1, 1]) for (const sx of [-1, 1]) verts.push(P(sx * hx, sy * hy, sz * hz));
+  const planes = [];
+  for (const [ax, h, sg] of [[ex, hx, 1], [ex, hx, -1], [ez, hz, 1], [ez, hz, -1], [ey, hy, 1], [ey, hy, -1]]) {
+    const n = [ax[0] * sg, ax[1] * sg, ax[2] * sg];
+    planes.push(plane(n[0], n[1], n[2], c[0] + n[0] * h, c[1] + n[1] * h, c[2] + n[2] * h));
+  }
+  const cv = new Convex(planes, verts, BOX_EDGES, kind);
+  cv.P = P;
+  // pieces laid end to end (road slabs, rails): their end faces are hidden in the next piece and must not push
+  cv.seam = () => { planes[2].seam = planes[3].seam = true; return cv; };
+  return cv;
+}
+
+// A road piece from A to B (points [x,y,z]) whose ends are mitred against the pieces before and after it
+// (dirIn, dirOut: unit directions of the neighbours), so a chain of them is one smooth surface with no lips.
+// Top face runs through A-B; the piece is 2*hw wide and `thick` deep. End faces never push (seams).
+export function roadPieceConvex(A, B, dirIn, dirOut, hw, thick, kind = 'road') {
+  let ez = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+  const L = Math.hypot(...ez); ez = ez.map((v) => v / L);
+  let ex = [ez[2], 0, -ez[0]]; const lx = Math.hypot(...ex); ex = ex.map((v) => v / lx);
+  const ey = [ez[1] * ex[2] - ez[2] * ex[1], ez[2] * ex[0] - ez[0] * ex[2], ez[0] * ex[1] - ez[1] * ex[0]];
+  const nrm = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); };
+  const nA = nrm([dirIn[0] + ez[0], dirIn[1] + ez[1], dirIn[2] + ez[2]]);   // miter at A (pointing forward)
+  const nB = nrm([ez[0] + dirOut[0], ez[1] + dirOut[1], ez[2] + dirOut[2]]); // miter at B
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const corner = (lat, up, P, n) => {
+    const Q = [A[0] + ex[0] * lat + ey[0] * up, A[1] + ex[1] * lat + ey[1] * up, A[2] + ex[2] * lat + ey[2] * up];
+    const t = dot([P[0] - Q[0], P[1] - Q[1], P[2] - Q[2]], n) / dot(ez, n);
+    return [Q[0] + ez[0] * t, Q[1] + ez[1] * t, Q[2] + ez[2] * t];
+  };
+  const verts = [];
+  for (const up of [-thick, 0]) for (const [P, n] of [[A, nA], [B, nB]]) for (const lat of [-hw, hw]) verts.push(corner(lat, up, P, n));
+  const planes = [
+    plane(ex[0], ex[1], ex[2], A[0] + ex[0] * hw, A[1] + ex[1] * hw, A[2] + ex[2] * hw),
+    plane(-ex[0], -ex[1], -ex[2], A[0] - ex[0] * hw, A[1] - ex[1] * hw, A[2] - ex[2] * hw),
+    plane(nB[0], nB[1], nB[2], B[0], B[1], B[2]),
+    plane(-nA[0], -nA[1], -nA[2], A[0], A[1], A[2]),
+    plane(ey[0], ey[1], ey[2], A[0], A[1], A[2]),
+    plane(-ey[0], -ey[1], -ey[2], A[0] - ey[0] * thick, A[1] - ey[1] * thick, A[2] - ey[2] * thick),
+  ];
+  planes[2].seam = planes[3].seam = true;
+  const cv = new Convex(planes, verts, BOX_EDGES, kind);
+  cv.frame = { ex, ey, ez };
+  return cv;
+}
+
 // Ramp rising along local +z from (ox,0,oz): width w, length L, height H.
 export function wedgeConvex(ox, oz, w, L, H, yaw = 0) {
   const T = xf(ox, 0, oz, yaw);
@@ -317,7 +367,7 @@ export class World {
             const p = planes[i];
             const s = p.x * n.x + p.y * n.y + p.z * n.z - p.d;
             if (s >= n.r) { bp = null; best = Infinity; break; }
-            if (s > best) { best = s; bp = p; }
+            if (s > best && !p.seam) { best = s; bp = p; } // seam faces (joints between road pieces) never push
           }
           if (!bp) continue;
           const push = n.r - best;

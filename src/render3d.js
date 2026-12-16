@@ -164,6 +164,8 @@ const STATIC_MAT = {
   block: new THREE.MeshStandardMaterial({ color: '#a7abb1', roughness: 0.9 }),
   ramp: new THREE.MeshStandardMaterial({ color: '#d49a2a', roughness: 0.7 }),
   pillar: new THREE.MeshStandardMaterial({ color: '#d8d8d2', roughness: 0.8 }),
+  road: new THREE.MeshStandardMaterial({ color: '#3b3e44', roughness: 0.95 }),
+  hazard: new THREE.MeshStandardMaterial({ color: '#f2b81b', roughness: 0.6 }),
 };
 
 export class Renderer {

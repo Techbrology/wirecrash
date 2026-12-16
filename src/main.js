@@ -99,6 +99,7 @@ const keys = new Set();
 const KEYMAP = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'hand',
+  ShiftLeft: 'boost', ShiftRight: 'boost',
 };
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
@@ -187,8 +188,9 @@ function tick(dt, realDt = dt) {
   c.brake = keys.has('down') ? 1 : 0;
   c.steer = (keys.has('left') ? 1 : 0) - (keys.has('right') ? 1 : 0);
   c.handbrake = keys.has('hand') ? 1 : 0;
-  if (!S.started) { c.throttle = 0; }
-  if (S.race && !S.race.running) { c.throttle = 0; c.brake = 0; c.handbrake = 1; }
+  c.boost = keys.has('boost') ? 1 : 0;
+  if (!S.started) { c.throttle = 0; c.boost = 0; }
+  if (S.race && !S.race.running) { c.throttle = 0; c.brake = 0; c.handbrake = 1; c.boost = 0; }
 
   for (const ai of S.ais) ai.update(dt);
   for (const car of S.cars) car.updateSteering(dt);
@@ -276,7 +278,7 @@ function emitFx(dt) {
       if (w.slip < 3.5 || !w.node.contact) continue;
       if (Math.random() > Math.min(1, (w.slip - 3) * 0.18 * dt * 60)) continue;
       const n = w.node;
-      puff({ x: n.x, y: 0.15, z: n.z, vx: car.vel.x * 0.25, vz: car.vel.z * 0.25 }, 'smoke', 1, 1.2);
+      puff({ x: n.x, y: n.y - n.r + 0.15, z: n.z, vx: car.vel.x * 0.25, vz: car.vel.z * 0.25 }, 'smoke', 1, 1.2);
     }
     // bodywork scraping the ground or a wall: sparks
     for (const n of car.shell) {
@@ -287,6 +289,19 @@ function emitFx(dt) {
       const P = S.particles;
       for (let i = 0; i < 2 && P.length < 600; i++) P.push({ x: n.x - n.nx * n.r, y: n.y - n.ny * n.r + 0.03, z: n.z - n.nz * n.r,
         vx: vx * 0.7 + rnd(3), vy: Math.random() * 2.5, vz: vz * 0.7 + rnd(3), life: 0.15 + Math.random() * 0.3 });
+    }
+    // jet boost: a flame jet out of the back
+    if (car.boosting) {
+      const F = car.f, U = car.u, P = S.particles;
+      let x = 0, y = 0, z = 0, back = Infinity;
+      for (const n of car.shell) { const d = (n.x - car.pos.x) * F.x + (n.y - car.pos.y) * F.y + (n.z - car.pos.z) * F.z; if (d < back) back = d; }
+      x = car.pos.x + F.x * back + U.x * 0.15; y = car.pos.y + F.y * back + U.y * 0.15; z = car.pos.z + F.z * back + U.z * 0.15;
+      const nJet = Math.round(10 * dt * 60);
+      for (let i = 0; i < nJet && P.length < 600; i++) {
+        const sp = 14 + Math.random() * 10;
+        P.push({ x: x + rnd(0.3), y: y + rnd(0.2), z: z + rnd(0.3), vx: car.vel.x - F.x * sp + rnd(2.5), vy: car.vel.y - F.y * sp + rnd(2.5) + 2, vz: car.vel.z - F.z * sp + rnd(2.5), life: 0.08 + Math.random() * 0.14 });
+      }
+      if (Math.random() < 0.5 * dt * 60) puff({ x, y, z, vx: car.vel.x * 0.4 - F.x * 4, vz: car.vel.z * 0.4 - F.z * 4 }, 'smoke', 1, 0.8);
     }
     // a badly wrecked car smokes from the engine bay
     const integ = car.integrity();
@@ -419,10 +434,10 @@ function drawMap() {
   g.lineJoin = 'round'; g.lineCap = 'round';
   g.beginPath();
   pts.forEach((p, i) => { const [x, y] = mapXf(p.x, p.z); i ? g.lineTo(x, y) : g.moveTo(x, y); });
-  g.closePath();
+  if (!S.race.open) g.closePath();
   g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 7; g.stroke();
   g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 1.5; g.stroke();
-  const [sx, sy] = mapXf(pts[0].x, pts[0].z);
+  const sp = pts[S.race.open ? S.race.path.finish : 0], [sx, sy] = mapXf(sp.x, sp.z);
   g.fillStyle = '#fff'; g.fillRect(sx - 4, sy - 1, 8, 2);
   for (const e of S.race.entries) {
     const me = e.car === S.player, [x, y] = mapXf(e.car.pos.x, e.car.pos.z);
@@ -448,6 +463,7 @@ function updateRaceHUD() {
     return `Finished P${pos} of ${n} · ${fmt(me.time)}`;
   }
   if (race.t < 0) return 'Get ready…';
+  if (race.open) return `P${pos}/${n} · ${fmt(race.t)} · ${Math.round(race.toGo(me))} m to go`;
   const lap = Math.max(1, Math.min(race.laps, me.lap));
   return `LAP ${lap}/${race.laps} · P${pos}/${n} · ${fmt(race.t)} · best ${fmt(me.best)}`;
 }
@@ -464,6 +480,9 @@ function updateHUD(realDt) {
   $('intbar').style.width = (integ * 100).toFixed(1) + '%';
   $('intbar').style.background = integ > 0.6 ? 'var(--cyan)' : integ > 0.3 ? '#ffb13d' : '#ff3b2f';
   $('intval').textContent = Math.round(integ * 100) + '%';
+  $('fuelbar').style.width = (p.fuel * 100).toFixed(1) + '%';
+  $('fuelbar').classList.toggle('on', p.boosting);
+  $('fuelval').textContent = Math.round(p.fuel * 100) + '%';
   const ts = timeScale();
   $('slowmo').classList.toggle('show', ts < 1);
   $('slowmo').textContent = S.slowmo ? 'SLOW-MO' : 'IMPACT CAM';
@@ -499,7 +518,7 @@ function frame(now) {
   updateHUD(real);
   updateLabels();
   const p = S.player;
-  sound.engine(p.speed, p.ctrl.throttle, timeScale());
+  sound.engine(p.speed, p.boosting ? 1 : p.ctrl.throttle, timeScale());
   requestAnimationFrame(frame);
 }
 

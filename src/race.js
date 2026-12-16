@@ -19,7 +19,8 @@ function nearest(pts, x, z, guess, back = 6, ahead = 30) {
 export class Race {
   constructor(path, cars, { laps = 3, player } = {}) {
     this.path = path;
-    this.laps = laps;
+    this.open = !!path.open;    // point to point (downhill): no laps, finish at path.finish
+    this.laps = this.open ? 1 : laps;
     this.player = player;
     this.t = -3.5;            // countdown, race starts at 0
     this.finished = [];       // cars in finishing order
@@ -29,6 +30,7 @@ export class Race {
   makeEntry(car) {
     const n = this.path.pts.length;
     const g = nearest(this.path.pts, car.pos.x, car.pos.z, 0, n, n);
+    if (this.open) return { car, idx: g.i, lap: 1, half: false, time: null, best: null, lapStart: 0, off: g.d, low: 0 };
     // cars behind the line start on "lap 0" so crossing it begins lap 1
     return { car, idx: g.i, lap: g.i > n / 2 ? 0 : 1, half: false, time: null, best: null, lapStart: 0, off: g.d };
   }
@@ -49,6 +51,13 @@ export class Race {
       const prev = e.idx;
       const g = nearest(pts, e.car.pos.x, e.car.pos.z, prev);
       e.idx = g.i; e.off = g.d;
+      if (this.open) {
+        if (e.idx >= this.path.finish && e.time == null && this.running) { e.time = this.t; e.best = this.t; this.finished.push(e); }
+        // fell off the road: back on it after a moment (cars this machine simulates only)
+        e.low = !e.car.remote && e.car.pos.y < pts[e.idx].y - 4 ? e.low + dt : 0;
+        if (e.low > 1.2) { e.low = 0; this.respawn(e); }
+        continue;
+      }
       if (e.idx > n * 0.4 && e.idx < n * 0.6) e.half = true;
       if (prev > n * 0.85 && e.idx < n * 0.15 && (e.half || e.lap === 0)) {
         if (e.lap > 0 && this.running) {
@@ -65,11 +74,29 @@ export class Race {
   // drop a car back on the center line a little behind where it was
   respawn(e) {
     const pts = this.path.pts, n = pts.length;
-    const p = pts[wrap(e.idx - 2, n)];
-    e.car.respawn(p.x, p.z, Math.atan2(p.tx, p.tz));
+    // the first spot (a little behind, then further back, across the road) with no other car on it
+    const clear = (x, z) => this.entries.every((o) => o === e || (o.car.pos.x - x) ** 2 + (o.car.pos.z - z) ** 2 > 36);
+    const lats = [0, 4, -4, 2, -2, 5.5, -5.5];
+    let spot = null;
+    for (const back of [2, 5, 8, 11, 14, 18, 24]) {
+      const i = this.open ? Math.max(0, e.idx - back) : wrap(e.idx - back, n), p = pts[i];
+      for (const dl of lats) {
+        const lat = (this.open ? p.ai || 0 : 0) + dl;
+        if (Math.abs(lat) > this.path.width / 2 - 1.8) continue;
+        const x = p.x + p.nx * lat, z = p.z + p.nz * lat;
+        if (this.open && p.free && !p.free.some(([lo, hi]) => lat >= lo && lat <= hi)) continue;
+        if (clear(x, z)) { spot = { p, x, z }; break; }
+      }
+      if (spot) break;
+    }
+    if (!spot) { const p = pts[this.open ? Math.max(0, e.idx - 2) : wrap(e.idx - 2, n)]; spot = { p, x: p.x, z: p.z }; }
+    const { p, x, z } = spot;
+    e.car.respawn(x, z, Math.atan2(p.tx, p.tz), this.open ? p.y + 0.6 : 0.15);
   }
 
   progress(e) { return e.time != null ? 1e9 - this.finished.indexOf(e) : e.lap * this.path.pts.length + e.idx; }
+  // metres left to the finish (point to point)
+  toGo(e) { return Math.max(0, (this.path.finish - e.idx) * this.path.step); }
   order() { return this.entries.slice().sort((a, b) => this.progress(b) - this.progress(a)); }
   entry(car) { return this.entries.find((e) => e.car === car); }
 }
@@ -98,6 +125,7 @@ export class RaceDriver {
     this.lostT = c.speedAbs < 2 ? (this.lostT || 0) + dt : 0;
     if (this.flipT > 2 || this.lostT > 6) { race.respawn(e); this.flipT = this.lostT = 0; this.reverseT = 0; return; }
     const pts = race.path.pts, n = pts.length, step = race.path.step;
+    const open = race.open, wrap = open ? (i) => Math.max(0, Math.min(n - 1, i)) : (i) => ((i % n) + n) % n;
     const v = Math.max(0, c.speed);
 
     // steering: aim at a point ahead on our lane
@@ -105,7 +133,17 @@ export class RaceDriver {
     const p = pts[wrap(e.idx + look, n)];
     this.phase += dt * 0.15;
     const half = race.path.width / 2 - 1.6;
-    const lane = done ? Math.sign(this.lane || 1) * half : this.lane + Math.sin(this.phase) * 0.8;
+    let lane = done ? Math.sign(this.lane || 1) * half : this.lane + Math.sin(this.phase) * 0.8;
+    if (open && !done && p.free) {
+      // keep our own lane, squeezing into the gap between obstacles (sticking to the gap we're already in)
+      const prevLane = this.gapLane ?? lane;
+      let best = lane, bc = Infinity;
+      for (const [lo, hi] of p.free) {
+        const c = Math.max(lo, Math.min(hi, lane)), cost = Math.abs(c - lane) + 0.6 * Math.abs(c - prevLane);
+        if (cost < bc) { bc = cost; best = c; }
+      }
+      lane = this.gapLane = best;
+    }
 
     // traffic: don't run into a slower car ahead in our lane
     const p0 = pts[e.idx];
@@ -114,7 +152,7 @@ export class RaceDriver {
     let follow = Infinity;
     for (const o of race.entries) {
       if (o === e || o.car.integrity() < 0.05) continue;
-      const gap = wrap(o.idx - e.idx, n) * step;
+      const gap = (open ? o.idx - e.idx : wrap(o.idx - e.idx, n)) * step;
       if (gap <= 0 || gap > 10 + v * 1.4) continue;
       const oc = o.car, ov = oc.vel.x * c.f.x + oc.vel.z * c.f.z;
       if (ov > v - 0.5) continue;
@@ -137,13 +175,22 @@ export class RaceDriver {
     // speed: the slowest corner within braking range sets the pace
     // a bent car is driven more carefully
     const aLat = TUNE.mu * GRAVITY * 0.74 * this.skill * (0.7 + 0.3 * Math.min(1, c.integrity() / 0.9));
-    let target = Math.min(done ? 12 : TUNE.vmax, follow);
+    let target = Math.min(done ? (open && e.idx > n - 12 ? 0 : 12) : TUNE.vmax, follow);
     const range = Math.min(n - 1, Math.ceil((v * v / (2 * aBrake) + 25) / step));
     for (let k = 1; k <= range; k++) {
       const q = pts[wrap(e.idx + k, n)];
       const vc = Math.sqrt(aLat / Math.max(1e-4, Math.abs(q.k)));
       const allowed = Math.sqrt(vc * vc + 2 * aBrake * k * step);
       if (allowed < target) target = allowed;
+      // downhill: an obstacle ahead in our line means a swerve; slow enough to make it
+      if (open && q.free && k * step > 3) {
+        let need = Infinity;
+        for (const [lo, hi] of q.free) need = Math.min(need, myOff < lo ? lo - myOff : myOff > hi ? myOff - hi : 0);
+        if (need > 0) {
+          const vs = k * step * Math.sqrt(aLat / (2 * (need + 0.5)));
+          if (vs < target) target = vs;
+        }
+      }
     }
     // badly misaligned with the track: slow down and turn
     const hd = c.f.x * pts[e.idx].tx + c.f.z * pts[e.idx].tz;

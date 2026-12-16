@@ -37,6 +37,9 @@
   #speedrow small { color: var(--dim); font-size: 12px; letter-spacing: 0.1em; }
   .label { font-size: 10px; color: var(--dim); letter-spacing: 0.18em; margin-top: 10px; display: flex; justify-content: space-between; }
   #inttrack { height: 6px; background: rgba(255, 255, 255, 0.08); margin-top: 5px; border-radius: 3px; overflow: hidden; }
+  #fueltrack { height: 4px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden; margin: 5px 0 6px; }
+  #fuelbar { height: 100%; width: 100%; background: #ff8a1f; transition: width 0.1s; }
+  #fuelbar.on { background: #ffd23a; box-shadow: 0 0 10px #ff8a1f; }
   #intbar { height: 100%; width: 100%; background: var(--cyan); transition: width 0.15s, background 0.3s; box-shadow: 0 0 10px currentColor; }
 
   #soft, #vol { pointer-events: auto; width: 100%; margin: 6px 0 0; accent-color: var(--cyan); cursor: pointer; }
@@ -145,6 +148,8 @@
   <div id="speedrow"><div id="speed">0</div><small>KM/H</small></div>
   <div class="label"><span>INTEGRITY</span><span id="intval">100%</span></div>
   <div id="inttrack"><div id="intbar"></div></div>
+  <div class="label"><span>JET (SHIFT)</span><span id="fuelval">100%</span></div>
+  <div id="fueltrack"><div id="fuelbar"></div></div>
   <div class="label"><span>SOFTNESS</span><span id="softval">55</span></div>
   <input id="soft" type="range" min="0" max="100" value="55">
   <div class="label"><span>VOLUME</span><span id="volval">50</span></div>
@@ -181,8 +186,9 @@
 <div id="help" class="hud">
   <b>W A S D</b><span>drive</span>
   <b>SPACE</b><span>handbrake</span>
+  <b>SHIFT</b><span>jet boost</span>
   <b>R</b><span>reset</span>
-  <b>1 – 8</b><span>scenario</span>
+  <b>1 – 9</b><span>scenario</span>
   <b>ENTER</b><span>back on your wheels</span>
   <b>T</b><span>slow-mo</span>
   <b>C</b><span>camera mode</span>
@@ -203,6 +209,7 @@
   <button class="tb" data-k="up" style="right:16px;bottom:104px">▲</button>
   <button class="tb" data-k="down" style="right:16px;bottom:24px">▼</button>
   <button class="tb small" data-k="hand" style="right:102px;bottom:34px">HAND</button>
+  <button class="tb small" data-k="boost" style="right:102px;bottom:104px">JET</button>
   <button class="tb small" data-act="reset" style="right:12px;top:110px">RESET</button>
   <button class="tb small" data-act="slow" style="right:12px;top:170px">SLOW</button>
   <button class="tb small" data-act="cam" style="right:12px;top:230px">CAM</button>

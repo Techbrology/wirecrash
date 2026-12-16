@@ -21,6 +21,10 @@ export const DETAIL = { value: 'std' };
 export const TUNE = {
   engine: 13,      // m/s^2 at standstill
   vmax: 48,        // m/s top speed
+  boost: 20,       // m/s^2 jet thrust (Shift)
+  boostVmax: 95,   // thrust fades out toward this speed
+  boostTime: 4,    // s of boost in a full tank
+  boostRefill: 6,  // s to refill
   brake: 20,
   reverse: 7,
   vrev: 10,
@@ -63,7 +67,9 @@ export class Car {
     const nChassis = LAT.xs.length * LAT.ys.length * LAT.zs.length;
     // same total mass whatever the detail
     const chassisMass = 30 / nChassis, roofMass = 2.4 / LAT.roof.length;
-    this.ctrl = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
+    this.ctrl = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0 };
+    this.fuel = 1;          // jet boost tank, 0..1
+    this.boosting = false;
     this.steerAngle = 0;
     const body = new Body();
     body.car = this;
@@ -365,6 +371,12 @@ export class Car {
   }
 
   updateSteering(dt) {
+    // jet boost: ~4 s of thrust, refills in ~6 s once you let go
+    if (!this.remote) {
+      const want = this.ctrl.boost > 0 && (this.boosting ? this.fuel > 0 : this.fuel > 0.12);
+      this.boosting = want;
+      this.fuel = want ? Math.max(0, this.fuel - dt / TUNE.boostTime) : Math.min(1, this.fuel + dt / TUNE.boostRefill);
+    }
     if (this.remote) {
       this.steerAngle = this.remote.steer;
       for (const w of this.wheels) { w.spin += (this.speed * dt) / w.node.r; this.measureToe(w, dt); }
@@ -433,6 +445,12 @@ export class Car {
     }
     const ctrl = this.ctrl;
     const F = this.f, R = this.r;
+    // jet boost pushes the whole body along its nose (wheels, roof, in the air, whatever way up it is)
+    if (this.boosting) {
+      const vf = this.vel.x * F.x + this.vel.y * F.y + this.vel.z * F.z;
+      const d = TUNE.boost * Math.max(0, 1 - Math.max(0, vf) / TUNE.boostVmax) * h * h;
+      for (const n of this.body.nodes) { n.x += F.x * d; n.y += F.y * d; n.z += F.z * d; }
+    }
     if (this.u.y < 0.25) return; // on its side / roof: no traction
     for (const w of this.wheels) {
       const n = w.node;
