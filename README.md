@@ -38,7 +38,26 @@ then visit <http://localhost:8000>.
 | Volume slider | 50 is normal, 100 is as loud as it goes (a limiter keeps it from crackling); saved between visits |
 | Softness slider | how squishy the cars are (saved between visits) |
 
-Touch devices get on-screen buttons.
+The start screen asks whether you're on **PC** or **mobile** (it remembers your last answer).
+
+**Mobile:** drag the steering pad left and right (how far you drag is how hard you steer), with GAS, BRAKE, JET and HAND pedals on the right and FLIP / RESET / CAM / VIEW / SLOW along the bottom. Settings fold away behind a button. Play with the phone sideways; it goes full screen where the browser allows.
+
+**Controller** (any standard gamepad, plug it in and press a button):
+
+| Button | Action |
+| --- | --- |
+| RT / LT | gas / brake and reverse (analog) |
+| Left stick | steer (analog) |
+| A | jet boost |
+| B or X | handbrake |
+| Y | camera mode |
+| LB | back on your wheels |
+| RB | slow motion |
+| Back / View | reset |
+| Start / Menu | show or hide help |
+| D-pad left / right | previous / next scenario |
+| D-pad up / down | switch car / view mode |
+| Right stick | orbit the camera |
 
 ### Scenarios
 

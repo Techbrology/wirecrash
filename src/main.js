@@ -103,7 +103,8 @@ const KEYMAP = {
 };
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
-  start();
+  if (!S.started && (e.code === 'Escape' || e.code === 'Tab')) return;
+  start('pc');
   const k = KEYMAP[e.code];
   if (k) { keys.add(k); e.preventDefault(); return; }
   switch (e.code) {
@@ -128,7 +129,7 @@ addEventListener('blur', () => keys.clear());
 
 // mouse / touch camera drag
 let lastPX = 0, lastPY = 0;
-canvas.addEventListener('pointerdown', (e) => { start(); S.dragging = true; lastPX = e.clientX; lastPY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!S.started) return; S.dragging = true; lastPX = e.clientX; lastPY = e.clientY; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   if (!S.dragging) return;
   S.orbit -= (e.clientX - lastPX) * 0.006;
@@ -138,24 +139,83 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerup', () => { S.dragging = false; });
 canvas.addEventListener('wheel', (e) => { S.dist = Math.max(4, Math.min(40, S.dist * (1 + Math.sign(e.deltaY) * 0.1))); e.preventDefault(); }, { passive: false });
 
-// on-screen touch controls
+// on-screen touch controls: pedals and buttons (several fingers at once), a steering pad
 document.querySelectorAll('[data-k]').forEach((b) => {
   const k = b.dataset.k;
-  const on = (e) => { e.preventDefault(); start(); keys.add(k); b.classList.add('on'); };
+  const on = (e) => { e.preventDefault(); keys.add(k); b.classList.add('on'); try { b.setPointerCapture(e.pointerId); } catch {} };
   const off = (e) => { e.preventDefault(); keys.delete(k); b.classList.remove('on'); };
   b.addEventListener('pointerdown', on);
   b.addEventListener('pointerup', off);
   b.addEventListener('pointercancel', off);
-  b.addEventListener('pointerleave', off);
+  b.addEventListener('lostpointercapture', off);
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
 });
-document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => {
-  const a = b.dataset.act;
+// analog inputs (touch steering pad, controller) override the keys while in use
+const analog = { steer: null, throttle: 0, brake: 0, boost: false, hand: false };
+{
+  const pad = $('steerpad'), knob = $('steerknob');
+  let id = null, cx = 0;
+  const set = (x) => {
+    const r = pad.getBoundingClientRect(), range = r.width / 2 - 30;
+    const v = Math.max(-1, Math.min(1, (x - cx) / range));
+    analog.steer = -v; // drag right = steer right
+    knob.style.transform = `translateX(${v * range}px)`;
+  };
+  pad.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); id = e.pointerId; pad.setPointerCapture(id); pad.classList.add('on');
+    const r = pad.getBoundingClientRect(); cx = r.left + r.width / 2; set(e.clientX);
+  });
+  pad.addEventListener('pointermove', (e) => { if (e.pointerId === id) set(e.clientX); });
+  const end = (e) => { if (e.pointerId !== id) return; id = null; analog.steer = null; knob.style.transform = ''; pad.classList.remove('on'); };
+  pad.addEventListener('pointerup', end);
+  pad.addEventListener('pointercancel', end);
+  pad.addEventListener('lostpointercapture', end);
+}
+document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => doAct(b.dataset.act)));
+function doAct(a) {
   if (a === 'reset') resetKey();
-  if (a === 'slow') S.slowmo = !S.slowmo;
+  if (a === 'slow') { if (online()) flashHint('No slow-mo online'); else S.slowmo = !S.slowmo; }
   if (a === 'recover') recover();
   if (a === 'view') flashHint(`View: ${renderer.cycleView()}`);
-  if (a === 'cam') S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase';
-}));
+  if (a === 'cam') { S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); }
+}
+$('dashmore-btn').addEventListener('click', () => { const d = $('dash'); d.classList.toggle('open'); $('dashmore-btn').textContent = d.classList.contains('open') ? 'CLOSE SETTINGS' : 'SETTINGS'; });
+
+// ---------------- game controller (standard mapping) ----------------
+// RT gas, LT brake/reverse, left stick steer, A jet, B or X handbrake, Y camera, LB flip, RB slow-mo,
+// Back reset, Start help, D-pad left/right scenario, up car, down view, right stick orbits the camera
+const padPrev = [];
+let padSeen = false;
+function pollPad(dt) {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let gp = null;
+  for (const g of pads) if (g && g.connected) { gp = g; break; }
+  if (!gp) { if (padSeen) { padSeen = false; analog.throttle = analog.brake = 0; analog.boost = analog.hand = false; if (analog.src === 'pad') analog.steer = null; } return; }
+  if (!padSeen) { padSeen = true; flashHint('Controller connected'); }
+  const B = (i) => gp.buttons[i] || { pressed: false, value: 0 };
+  const val = (i) => Math.max(B(i).value || 0, B(i).pressed ? 1 : 0);
+  const dz = (v, d = 0.15) => (Math.abs(v) < d ? 0 : Math.sign(v) * (Math.abs(v) - d) / (1 - d));
+  const press = (i) => { const p = B(i).pressed, was = padPrev[i]; padPrev[i] = p; return p && !was; };
+  const lx = dz(gp.axes[0] || 0), rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
+  const any = gp.buttons.some((b) => b.pressed) || Math.abs(lx) > 0;
+  if (!S.started) { if (any) { gp.buttons.forEach((b, i) => (padPrev[i] = b.pressed)); start('pc'); } return; }
+  if (lx !== 0 || analog.src === 'pad') { analog.steer = lx !== 0 ? -Math.sign(lx) * Math.pow(Math.abs(lx), 1.3) : null; analog.src = lx !== 0 ? 'pad' : null; }
+  analog.throttle = val(7);
+  analog.brake = val(6);
+  analog.boost = B(0).pressed;
+  analog.hand = B(1).pressed || B(2).pressed;
+  if (rx || ry) { S.orbit -= rx * dt * 2.5; S.pitch = Math.max(0.05, Math.min(1.35, S.pitch + ry * dt * 1.5)); }
+  if (press(3)) doAct('cam');
+  if (press(4)) doAct('recover');
+  if (press(5)) doAct('slow');
+  if (press(8)) doAct('reset');
+  if (press(9)) $('help').classList.toggle('hide');
+  if (press(14)) choose(S.scen - 1);
+  if (press(15)) choose(S.scen + 1);
+  if (press(12)) pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]);
+  if (press(13)) doAct('view');
+}
+addEventListener('gamepadconnected', () => flashHint('Controller connected: press any button'));
 
 function buildTabs() {
   const tabs = $('tabs');
@@ -167,11 +227,34 @@ function buildTabs() {
   });
 }
 
-function start() {
-  sound.init();
-  if (!S.started) { S.started = true; $('intro').classList.add('gone'); }
+// PC or mobile: asked on the start screen, remembered as the default for next time
+function setMode(mode) {
+  S.mode = mode;
+  document.body.classList.toggle('mobile', mode === 'mobile');
+  document.body.classList.toggle('pc', mode !== 'mobile');
+  $('jetlbl').textContent = mode === 'mobile' ? 'JET' : 'JET (SHIFT)';
+  localStorage.setItem('wirecrash.mode', mode);
 }
-$('intro').addEventListener('click', start);
+function start(mode) {
+  sound.init();
+  if (!S.started) {
+    setMode(mode || S.mode || 'pc');
+    S.started = true; $('intro').classList.add('gone');
+    if (S.mode === 'mobile') {
+      // full screen, sideways, where the browser allows it
+      const el = document.documentElement;
+      try { const p = el.requestFullscreen?.({ navigationUI: 'hide' }); p?.then?.(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } catch {}
+    }
+  }
+}
+{
+  const last = localStorage.getItem('wirecrash.mode') || (matchMedia('(pointer: coarse)').matches ? 'mobile' : 'pc');
+  S.mode = last;
+  document.querySelectorAll('#intro .choose button').forEach((b) => {
+    b.classList.toggle('last', b.dataset.mode === last);
+    b.addEventListener('click', (e) => { e.stopPropagation(); start(b.dataset.mode); });
+  });
+}
 
 let hintTimer = 0;
 function flashHint(t) { const h = $('hint'); h.textContent = t; h.classList.add('show'); clearTimeout(hintTimer); hintTimer = setTimeout(() => h.classList.remove('show'), 1200); }
@@ -184,11 +267,12 @@ function tick(dt, realDt = dt) {
   const ts = timeScale();
   const p = S.player;
   const c = p.ctrl;
-  c.throttle = keys.has('up') ? 1 : 0;
-  c.brake = keys.has('down') ? 1 : 0;
-  c.steer = (keys.has('left') ? 1 : 0) - (keys.has('right') ? 1 : 0);
-  c.handbrake = keys.has('hand') ? 1 : 0;
-  c.boost = keys.has('boost') ? 1 : 0;
+  c.throttle = Math.max(keys.has('up') ? 1 : 0, analog.throttle);
+  c.brake = Math.max(keys.has('down') ? 1 : 0, analog.brake);
+  const ks = (keys.has('left') ? 1 : 0) - (keys.has('right') ? 1 : 0);
+  c.steer = ks || analog.steer == null ? ks : analog.steer;
+  c.handbrake = keys.has('hand') || analog.hand ? 1 : 0;
+  c.boost = keys.has('boost') || analog.boost ? 1 : 0;
   if (!S.started) { c.throttle = 0; c.boost = 0; }
   if (S.race && !S.race.running) { c.throttle = 0; c.brake = 0; c.handbrake = 1; c.boost = 0; }
 
@@ -502,6 +586,7 @@ const MAX_FRAME = 0.1;
 function frame(now) {
   const real = Math.min(MAX_FRAME, (now - last) / 1000);
   last = now;
+  pollPad(real);
   if (!S.paused) {
     // step the physics by this frame's own duration (in whole 720 Hz substeps), so the car moves
     // the same amount every frame at any refresh rate: no stutter against the camera
