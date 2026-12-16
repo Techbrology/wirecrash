@@ -95,7 +95,72 @@ function shatter(pos, vel, particles) {
   }
 }
 
+// race track surface: asphalt ribbon, white edge lines, checkered start line
+function roadMesh(road) {
+  const g = new THREE.Group();
+  const { pts, width } = road;
+  const strip = (inner, outer, y, mat, uvScale = 0) => {
+    const n = pts.length, pos = new Float32Array((n + 1) * 6), uv = new Float32Array((n + 1) * 4), idx = [];
+    for (let i = 0; i <= n; i++) {
+      const p = pts[i % n];
+      pos.set([p.x + p.nx * inner, y, p.z + p.nz * inner, p.x + p.nx * outer, y, p.z + p.nz * outer], i * 6);
+      const v = (i * road.step) / (uvScale || 1);
+      uv.set([0, v, 1, v], i * 4);
+      if (i < n) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    // make sure the faces point up whichever way the strip winds
+    if (geo.attributes.normal.array[1] < 0) { geo.index.array.reverse(); geo.computeVertexNormals(); }
+    const m = new THREE.Mesh(geo, mat);
+    m.receiveShadow = true;
+    g.add(m);
+  };
+  const hw = width / 2;
+  strip(-hw - 0.9, hw + 0.9, 0.012, ROAD_MAT.asphalt, 8);
+  strip(-hw + 0.25, -hw + 0.55, 0.02, ROAD_MAT.line);
+  strip(hw - 0.55, hw - 0.25, 0.02, ROAD_MAT.line);
+  // start/finish line across pts[0]
+  const p = pts[0];
+  const c = document.createElement('canvas'); c.width = 16; c.height = 2;
+  const x = c.getContext('2d');
+  for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { x.fillStyle = (i + j) % 2 ? '#111' : '#f4f4f4'; x.fillRect(i, j, 1, 1); }
+  const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(width, 2), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 }));
+  line.rotation.x = -Math.PI / 2;
+  line.rotation.z = Math.atan2(p.tx, p.tz) + Math.PI / 2;
+  line.position.set(p.x, 0.025, p.z);
+  line.receiveShadow = true;
+  g.add(line);
+  return g;
+}
+
+function asphaltTexture() {
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d');
+  g.fillStyle = '#2c2e31'; g.fillRect(0, 0, S, S);
+  const img = g.getImageData(0, 0, S, S), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 22; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  return t;
+}
+
+let ROAD_MAT = null;
+function initRoadMats() {
+  ROAD_MAT = {
+    asphalt: new THREE.MeshStandardMaterial({ map: asphaltTexture(), roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+    line: new THREE.MeshStandardMaterial({ color: '#e8e8e2', roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+  };
+}
+
 const STATIC_MAT = {
+  barrierA: new THREE.MeshStandardMaterial({ color: '#e9e9e4', roughness: 0.7 }),
+  barrierB: new THREE.MeshStandardMaterial({ color: '#d0302a', roughness: 0.7 }),
   block: new THREE.MeshStandardMaterial({ color: '#a7abb1', roughness: 0.9 }),
   ramp: new THREE.MeshStandardMaterial({ color: '#d49a2a', roughness: 0.7 }),
   pillar: new THREE.MeshStandardMaterial({ color: '#d8d8d2', roughness: 0.8 }),
@@ -147,6 +212,7 @@ export class Renderer {
     ground.receiveShadow = true;
     scene.add(ground);
 
+    initRoadMats();
     this.worldGroup = null;
     this.carViews = new Map();
     this.world = null;
@@ -161,6 +227,39 @@ export class Renderer {
     this.sparks.frustumCulled = false;
     scene.add(this.sparks);
 
+    // smoke / dust / debris sprites
+    const FXN = 1400;
+    const fg = new THREE.BufferGeometry();
+    this.fxPos = new Float32Array(FXN * 3); this.fxCol = new Float32Array(FXN * 4); this.fxSize = new Float32Array(FXN); this.fxSoft = new Float32Array(FXN);
+    fg.setAttribute('position', new THREE.BufferAttribute(this.fxPos, 3).setUsage(THREE.DynamicDrawUsage));
+    fg.setAttribute('color', new THREE.BufferAttribute(this.fxCol, 4).setUsage(THREE.DynamicDrawUsage));
+    fg.setAttribute('size', new THREE.BufferAttribute(this.fxSize, 1).setUsage(THREE.DynamicDrawUsage));
+    fg.setAttribute('soft', new THREE.BufferAttribute(this.fxSoft, 1).setUsage(THREE.DynamicDrawUsage));
+    this.fxPoints = new THREE.Points(fg, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { scale: { value: 600 } },
+      vertexShader: `
+        attribute float size; attribute float soft; attribute vec4 color;
+        uniform float scale; varying vec4 vCol; varying float vSoft;
+        void main() {
+          vCol = color; vSoft = soft;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(size * scale / -mv.z, 1.5, 90.0);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        varying vec4 vCol; varying float vSoft;
+        void main() {
+          float d = length(gl_PointCoord - 0.5) * 2.0;
+          if (d > 1.0) discard;
+          float a = mix(1.0, (1.0 - d * d) * (1.0 - d * 0.5), vSoft);
+          gl_FragColor = vec4(vCol.rgb, vCol.a * a);
+        }`,
+    }));
+    this.fxPoints.frustumCulled = false;
+    this.fxPoints.renderOrder = 3;
+    scene.add(this.fxPoints);
+
     this.resize();
     addEventListener('resize', () => this.resize());
   }
@@ -168,6 +267,7 @@ export class Renderer {
   resize() {
     this.gl.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight;
+    if (this.fxPoints) this.fxPoints.material.uniforms.scale.value = innerHeight * this.gl.getPixelRatio() / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     this.camera.updateProjectionMatrix();
   }
 
@@ -187,20 +287,38 @@ export class Renderer {
     this.carViews.clear();
     const grp = (this.worldGroup = new THREE.Group());
     const edgeMat = new THREE.LineBasicMaterial({ color: '#2b2f36', transparent: true, opacity: 0.5 });
-    const stripes = [];
+    // merge every collider of a kind into one mesh (a race track has hundreds of barrier pieces)
+    const byKind = new Map(), edges = [], stripes = [];
     for (const cv of world.convexes) {
       const g = convexGeometry(cv);
-      const m = new THREE.Mesh(g, STATIC_MAT[cv.kind] || STATIC_MAT.block);
+      const k = STATIC_MAT[cv.kind] ? cv.kind : 'block';
+      if (!byKind.has(k)) byKind.set(k, { pos: [], nrm: [] });
+      const acc = byKind.get(k);
+      acc.pos.push(g.attributes.position.array); acc.nrm.push(g.attributes.normal.array);
+      if (!cv.kind.startsWith('barrier')) edges.push(new THREE.EdgesGeometry(g, 25).attributes.position.array);
+      g.dispose();
+      if (cv.stripes) for (const [a, b] of cv.stripes) stripes.push(...a, ...b);
+    }
+    const cat = (arrs) => { const out = new Float32Array(arrs.reduce((n, a) => n + a.length, 0)); let o = 0; for (const a of arrs) { out.set(a, o); o += a.length; } return out; };
+    for (const [k, acc] of byKind) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(cat(acc.pos), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(cat(acc.nrm), 3));
+      const m = new THREE.Mesh(g, STATIC_MAT[k]);
       m.castShadow = true; m.receiveShadow = true;
       grp.add(m);
-      grp.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edgeMat));
-      if (cv.stripes) for (const [a, b] of cv.stripes) stripes.push(...a, ...b);
+    }
+    if (edges.length) {
+      const eg = new THREE.BufferGeometry();
+      eg.setAttribute('position', new THREE.BufferAttribute(cat(edges), 3));
+      grp.add(new THREE.LineSegments(eg, edgeMat));
     }
     if (stripes.length) {
       const sg = new THREE.BufferGeometry();
       sg.setAttribute('position', new THREE.Float32BufferAttribute(stripes.map((v, i) => (i % 3 === 1 ? v + 0.01 : v)), 3));
       grp.add(new THREE.LineSegments(sg, new THREE.LineBasicMaterial({ color: '#2a2216' })));
     }
+    if (world.road) grp.add(roadMesh(world.road));
     this.scene.add(grp);
     this.world = world;
   }
@@ -249,7 +367,11 @@ export class Renderer {
         const partName = DETACH_PARTS.includes(c.part) ? c.part : null;
         const part = partName ? car.parts[partName] : null;
         const nodes = part ? part.nodes : car.shell;
-        if (!c.skin) c.skin = skinWeights(c.pos, part ? part.nodes.map((n) => n.local) : shellRest, part ? part.nodes.length : 10);
+        // skin weights depend on the truss layout, so cache one set per detail level
+        c.skins = c.skins || {};
+        const key = part ? 'part' : car.detail;
+        if (!c.skins[key]) c.skins[key] = skinWeights(c.pos, part ? part.nodes.map((n) => n.local) : shellRest, part ? part.nodes.length : 10);
+        const sk = c.skins[key];
         const g = new THREE.BufferGeometry();
         const pos = new Float32Array(c.pos.length);
         pos.set(c.pos);
@@ -262,8 +384,8 @@ export class Renderer {
         mesh.castShadow = !glass; mesh.receiveShadow = true;
         mesh.frustumCulled = false;
         v.group.add(mesh);
-        const ch = { src: c, mesh, pos, nodes, part, glass, watch: null, broken: false };
-        if (glass) ch.watch = glassWatch(car, c.skin);
+        const ch = { src: c, sk, mesh, pos, nodes, part, glass, watch: null, broken: false };
+        if (glass) ch.watch = glassWatch(car, sk);
         v.chunks.push(ch);
       }
       v.wheels = car.wheels.map((w) => {
@@ -342,7 +464,7 @@ export class Renderer {
         const R = [-r.x, u.x, f.x, -r.y, u.y, f.y, -r.z, u.z, f.z];
         for (const ch of v.chunks) {
           if (ch.broken) continue;
-          skin(ch.src.skin, ch.nodes, ch.pos);
+          skin(ch.sk, ch.nodes, ch.pos);
           const g = ch.mesh.geometry;
           g.attributes.position.needsUpdate = true;
           const free = ch.part && !ch.part.attached;
@@ -430,6 +552,30 @@ export class Renderer {
     sg.setDrawRange(0, k / 3);
     sg.attributes.position.needsUpdate = true;
     sg.attributes.color.needsUpdate = true;
+
+    // smoke / dust / debris
+    if (opts.fx) {
+      const F = opts.fx, P = this.fxPos, C = this.fxCol, Z = this.fxSize, X = this.fxSoft;
+      let n = 0;
+      for (const p of F) {
+        if (n >= Z.length) break;
+        const t = p.life / p.max;
+        P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z;
+        Z[n] = p.size * (1 + p.grow * t);
+        if (p.kind === 'debris') {
+          C.set([p.shade, p.shade, p.shade * 1.05, Math.min(1, (1 - t) * 4)], n * 4); X[n] = 0;
+        } else {
+          const fade = Math.min(1, p.life * 8) * (1 - t);
+          const a = p.kind === 'wreck' ? 0.6 : p.kind === 'smoke' ? 0.5 : 0.42;
+          const r = p.kind === 'dust' ? p.shade * 1.08 : p.shade, g = p.kind === 'dust' ? p.shade * 0.98 : p.shade, b = p.kind === 'dust' ? p.shade * 0.85 : p.shade * 1.02;
+          C.set([r, g, b, a * fade], n * 4); X[n] = 1;
+        }
+        n++;
+      }
+      const g = this.fxPoints.geometry;
+      g.setDrawRange(0, n);
+      for (const k of ['position', 'color', 'size', 'soft']) g.attributes[k].needsUpdate = true;
+    }
 
     // camera
     const c = this.cam, cam = this.camera;

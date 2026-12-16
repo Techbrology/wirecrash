@@ -1,6 +1,6 @@
 import { World } from './physics.js';
 import { SCENARIOS, PLAYER, MODEL_NAMES } from './scenarios.js';
-import { SOFTNESS } from './car.js';
+import { SOFTNESS, DETAIL } from './car.js';
 import { Renderer } from './render3d.js';
 import { loadModels, MODEL_INFO } from './models.js';
 import { Sound } from './audio.js';
@@ -19,6 +19,7 @@ const S = {
   scen: 0,
   world: null, player: null, ais: [], cars: [],
   particles: [],
+  fx: [],
   paused: false,
   slowmo: false, autoSlow: 0, autoSlowEnabled: true,
   camMode: 'chase',
@@ -37,8 +38,11 @@ function load(i) {
   S.player = res.player;
   S.ais = res.ais;
   S.goal = res.goal;
+  S.race = res.race || null;
+  setupRaceHUD();
   S.cars = world.bodies.filter((b) => b.car).map((b) => b.car);
   S.particles.length = 0;
+  S.fx.length = 0;
   S.hist.length = 0;
   S.impact = null;
   S.autoSlow = 0;
@@ -65,12 +69,14 @@ addEventListener('keydown', (e) => {
   if (k) { keys.add(k); e.preventDefault(); return; }
   switch (e.code) {
     case 'KeyR': load(S.scen); break;
+    case 'Enter': recover(); break;
     case 'KeyT': S.slowmo = !S.slowmo; break;
     case 'KeyC': S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); break;
     case 'KeyM': sound.setMuted(!sound.muted); flashHint(sound.muted ? 'Sound off' : 'Sound on'); break;
     case 'KeyP': S.paused = !S.paused; break;
     case 'KeyH': $('help').classList.toggle('hide'); break;
     case 'KeyV': flashHint(`View: ${renderer.cycleView()}`); break;
+    case 'KeyF': setDetail(DETAIL.value === 'fine' ? 'std' : 'fine'); flashHint(`Truss: ${DETAIL.value === 'fine' ? 'fine' : 'standard'}`); break;
     case 'KeyB': pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]); break;
     case 'KeyG': S.autoSlowEnabled = !S.autoSlowEnabled; flashHint(`Auto slow-mo ${S.autoSlowEnabled ? 'on' : 'off'}`); break;
     default:
@@ -106,6 +112,7 @@ document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click
   const a = b.dataset.act;
   if (a === 'reset') load(S.scen);
   if (a === 'slow') S.slowmo = !S.slowmo;
+  if (a === 'recover') recover();
   if (a === 'view') flashHint(`View: ${renderer.cycleView()}`);
   if (a === 'cam') S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase';
 }));
@@ -142,14 +149,18 @@ function tick(realDt) {
   c.steer = (keys.has('left') ? 1 : 0) - (keys.has('right') ? 1 : 0);
   c.handbrake = keys.has('hand') ? 1 : 0;
   if (!S.started) { c.throttle = 0; }
+  if (S.race && !S.race.running) { c.throttle = 0; c.brake = 0; c.handbrake = 1; }
 
   for (const ai of S.ais) ai.update(dt);
   for (const car of S.cars) car.updateSteering(dt);
   S.world.step(dt);
   for (const car of S.cars) { car.flushDetached(); car.updateFrame(); }
+  if (S.race && S.started) S.race.update(dt);
 
   handleEvents(ts);
+  emitFx(dt);
   updateParticles(dt);
+  updateFx(dt);
   trackImpact(dt, ts);
   if (S.autoSlow > 0) S.autoSlow -= realDt;
 }
@@ -159,10 +170,11 @@ function handleEvents(ts) {
   let strongest = 0;
   for (const e of ev) {
     if (e.type === 'snap') { spawnSparks(e, 4, 6); continue; }
-    if (e.type === 'detach') { spawnSparks(e, 10, 5); sound.crash(0.5, ts); continue; }
+    if (e.type === 'detach') { spawnSparks(e, 10, 5); puff(e, 'dust', 6, 2); debris(e, 8, 4); sound.crash(0.5, ts); continue; }
     const k = Math.min(1, (e.speed - 6) / 25);
     strongest = Math.max(strongest, k);
     spawnSparks(e, 2 + Math.floor(k * 10), 4 + e.speed * 0.4);
+    if (e.speed > 9) { puff(e, 'dust', 1 + Math.floor(k * 5), 1.5 + k * 3); debris(e, Math.floor(k * 7), 3 + e.speed * 0.2); }
     if (e.body === S.player.body || e.other === S.player.body) renderer.shake = Math.max(renderer.shake, k * 0.6);
   }
   if (strongest > 0) sound.crash(strongest, ts);
@@ -187,6 +199,80 @@ function updateParticles(dt) {
     if (p.y < 0) { p.y = 0; p.vy *= -0.35; p.vx *= 0.6; p.vz *= 0.6; }
     p.life -= dt;
     if (p.life <= 0) { P[i] = P[P.length - 1]; P.pop(); }
+  }
+}
+
+// ---------------- smoke, dust, debris (soft sprites) ----------------
+const FX_MAX = 1400;
+const rnd = (a) => (Math.random() - 0.5) * a;
+function addFx(o) { if (S.fx.length < FX_MAX) S.fx.push(o); }
+function puff(e, kind, n, spread) {
+  for (let i = 0; i < n; i++) {
+    const smoke = kind === 'smoke' || kind === 'wreck';
+    addFx({
+      kind, x: e.x + rnd(0.4), y: Math.max(0.1, e.y) + rnd(0.2), z: e.z + rnd(0.4),
+      vx: (e.vx || 0) + rnd(spread), vy: Math.random() * spread * 0.4 + (smoke ? 0.4 : 0.6), vz: (e.vz || 0) + rnd(spread),
+      size: kind === 'wreck' ? 0.8 : smoke ? 1.1 : 0.8, grow: kind === 'wreck' ? 1.8 : smoke ? 2.6 : 1.6,
+      life: 0, max: (kind === 'wreck' ? 2.6 : smoke ? 1.6 : 1.1) * (0.7 + Math.random() * 0.6),
+      shade: kind === 'wreck' ? 0.16 : smoke ? 0.82 : 0.6,
+    });
+  }
+}
+function debris(e, n, spd) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = spd * (0.3 + Math.random() * 0.8);
+    addFx({ kind: 'debris', x: e.x, y: Math.max(0.15, e.y), z: e.z, vx: Math.cos(a) * s, vy: 1 + Math.random() * spd * 0.45, vz: Math.sin(a) * s,
+      size: 0.03 + Math.random() * 0.05, grow: 0, life: 0, max: 2.5 + Math.random() * 2, shade: 0.1 + Math.random() * 0.25 });
+  }
+}
+
+let fxClock = 0;
+function emitFx(dt) {
+  fxClock += dt;
+  const h = S.world.h;
+  for (const car of S.cars) {
+    // tire smoke
+    for (const w of car.wheels) {
+      if (w.slip < 3.5 || !w.node.contact) continue;
+      if (Math.random() > Math.min(1, (w.slip - 3) * 0.18)) continue;
+      const n = w.node;
+      puff({ x: n.x, y: 0.15, z: n.z, vx: car.vel.x * 0.25, vz: car.vel.z * 0.25 }, 'smoke', 1, 1.2);
+    }
+    // bodywork scraping the ground or a wall: sparks
+    for (const n of car.shell) {
+      if (!n.contact || n.links <= 0) continue;
+      const vx = (n.x - n.px) / h, vy = (n.y - n.py) / h, vz = (n.z - n.pz) / h;
+      const sp = Math.hypot(vx, vy, vz);
+      if (sp < 4 || Math.random() > 0.35) continue;
+      const P = S.particles;
+      for (let i = 0; i < 2 && P.length < 600; i++) P.push({ x: n.x - n.nx * n.r, y: n.y - n.ny * n.r + 0.03, z: n.z - n.nz * n.r,
+        vx: vx * 0.7 + rnd(3), vy: Math.random() * 2.5, vz: vz * 0.7 + rnd(3), life: 0.15 + Math.random() * 0.3 });
+    }
+    // a badly wrecked car smokes from the engine bay
+    const integ = car.integrity();
+    if (integ < 0.4 && Math.random() < (0.4 - integ) * 1.2) {
+      let x = 0, y = 0, z = 0, k = 0;
+      for (const n of car.frontRow) { x += n.x; y += n.y; z += n.z; k++; }
+      if (k) puff({ x: x / k, y: y / k + 0.4, z: z / k, vx: car.vel.x * 0.5, vz: car.vel.z * 0.5 }, 'wreck', 1, 0.6);
+    }
+  }
+}
+
+function updateFx(dt) {
+  const F = S.fx;
+  for (let i = F.length - 1; i >= 0; i--) {
+    const p = F[i];
+    p.life += dt;
+    if (p.kind === 'debris') {
+      p.vy -= 9.81 * dt;
+      if (p.y < 0.02 && p.vy < 0) { p.y = 0.02; p.vy *= -0.3; p.vx *= 0.55; p.vz *= 0.55; }
+    } else {
+      const drag = Math.exp(-dt * 2.2);
+      p.vx *= drag; p.vz *= drag; p.vy = p.vy * drag + (p.kind === 'dust' ? -0.3 : 0.5) * dt;
+      if (p.y < 0.1) { p.y = 0.1; p.vy = Math.abs(p.vy) * 0.2; }
+    }
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    if (p.life >= p.max) { F[i] = F[F.length - 1]; F.pop(); }
   }
 }
 
@@ -256,6 +342,69 @@ function updateCamera(realDt) {
   renderer.shake *= Math.pow(0.02, realDt);
 }
 
+// back on your wheels (on the track in a race)
+function recover() {
+  const p = S.player;
+  if (S.race) { S.race.respawn(S.race.entry(p)); return; }
+  p.respawn(p.pos.x, p.pos.z, Math.atan2(p.f.x, p.f.z));
+}
+
+// ---------------- race HUD ----------------
+const fmt = (t) => (t == null ? '--:--.-' : `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`);
+const mapCanvas = $('map'), mapCtx = mapCanvas.getContext('2d');
+let mapXf = null;
+function setupRaceHUD() {
+  const on = !!S.race;
+  mapCanvas.classList.toggle('show', on);
+  $('board').classList.remove('show');
+  $('count').textContent = '';
+  if (!on) return;
+  const pts = S.race.path.pts;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
+  const W = mapCanvas.width, H = mapCanvas.height, k = Math.min((W - 20) / (x1 - x0), (H - 20) / (z1 - z0));
+  // north (+z) up, and +x (the left of a car facing north) to the left
+  mapXf = (x, z) => [W / 2 - (x - (x0 + x1) / 2) * k, H / 2 - (z - (z0 + z1) / 2) * k];
+}
+function drawMap() {
+  const g = mapCtx, pts = S.race.path.pts;
+  g.clearRect(0, 0, mapCanvas.width, mapCanvas.height);
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  g.beginPath();
+  pts.forEach((p, i) => { const [x, y] = mapXf(p.x, p.z); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.closePath();
+  g.strokeStyle = 'rgba(255,255,255,0.18)'; g.lineWidth = 7; g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 1.5; g.stroke();
+  const [sx, sy] = mapXf(pts[0].x, pts[0].z);
+  g.fillStyle = '#fff'; g.fillRect(sx - 4, sy - 1, 8, 2);
+  for (const e of S.race.entries) {
+    const me = e.car === S.player, [x, y] = mapXf(e.car.pos.x, e.car.pos.z);
+    g.beginPath(); g.arc(x, y, me ? 5 : 3.5, 0, Math.PI * 2);
+    g.fillStyle = e.car.color; g.fill();
+    if (me) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.stroke(); }
+  }
+}
+function updateRaceHUD() {
+  const race = S.race, me = race.entry(S.player), order = race.order();
+  const n = order.length, pos = order.indexOf(me) + 1;
+  // countdown
+  const c = $('count');
+  if (!S.started) c.textContent = '';
+  else if (race.t < 0) c.textContent = race.t < -2.5 ? 'READY' : String(Math.ceil(-race.t));
+  else c.textContent = race.t < 1 ? 'GO!' : '';
+  drawMap();
+  if (me.time != null) {
+    const b = $('board');
+    if (!b.classList.contains('show')) b.classList.add('show');
+    b.innerHTML = `<b>${pos === 1 ? 'YOU WIN' : 'FINISHED P' + pos}</b>` + order.map((e, i) =>
+      `<div class="${e === me ? 'me' : ''}"><span>P${i + 1}</span><i style="background:${e.car.color}"></i>${e === me ? 'YOU' : e.car.name.toUpperCase()}<em>${e.time != null ? fmt(e.time) : e.car.integrity() < 0.12 ? 'WRECKED' : 'RUNNING'}</em></div>`).join('') + '<small>R to race again</small>';
+    return `Finished P${pos} of ${n} · ${fmt(me.time)}`;
+  }
+  if (race.t < 0) return 'Get ready…';
+  const lap = Math.max(1, Math.min(race.laps, me.lap));
+  return `LAP ${lap}/${race.laps} · P${pos}/${n} · ${fmt(race.t)} · best ${fmt(me.best)}`;
+}
+
 // ---------------- HUD ----------------
 let hudT = 0;
 function updateHUD(realDt) {
@@ -276,6 +425,7 @@ function updateHUD(realDt) {
     const wrecked = S.ais.filter((a) => a.car.integrity() < 0.12).length;
     goal = integ < 0.12 ? 'You are wrecked. Press R to retry.' : wrecked === S.ais.length ? 'Arena cleared! Press R to go again.' : `Hunters wrecked: ${wrecked} / ${S.ais.length}`;
   }
+  if (goal === 'race') goal = updateRaceHUD();
   $('goal').textContent = goal;
 }
 
@@ -291,7 +441,7 @@ function frame(now) {
     if (n === 3) acc = 0;
   }
   updateCamera(real);
-  renderer.draw(S.world, S.cars, S.particles, { player: S.player });
+  renderer.draw(S.world, S.cars, S.particles, { player: S.player, fx: S.fx });
   updateHUD(real);
   const p = S.player;
   sound.engine(p.speed, p.ctrl.throttle, timeScale());
@@ -311,6 +461,17 @@ softEl.addEventListener('input', () => {
 });
 softEl.addEventListener('change', () => softEl.blur());
 softEl.addEventListener('pointerup', () => softEl.blur());
+
+// truss detail (persists; rebuilds the scenario)
+function setDetail(d) {
+  DETAIL.value = d;
+  localStorage.setItem('wirecrash.detail', d);
+  document.querySelectorAll('#detail button').forEach((b) => b.classList.toggle('on', b.dataset.d === d));
+  load(S.scen);
+}
+document.querySelectorAll('#detail button').forEach((b) => b.addEventListener('click', () => { start(); setDetail(b.dataset.d); b.blur(); }));
+DETAIL.value = localStorage.getItem('wirecrash.detail') === 'fine' ? 'fine' : 'std';
+document.querySelectorAll('#detail button').forEach((b) => b.classList.toggle('on', b.dataset.d === DETAIL.value));
 
 // player car picker (persists)
 function pickCar(name) {
@@ -337,4 +498,4 @@ load(0);
 requestAnimationFrame(frame);
 
 // debug/test hook
-window.__wirecrash = { S, load, keys, renderer };
+window.__wirecrash = { S, load, keys, renderer, tick };

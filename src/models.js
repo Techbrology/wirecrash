@@ -36,6 +36,7 @@ export async function loadModels(base = 'assets/', io = null) {
       model.chunks.push({ part: c.part, mat: c.mat, pos, uv, idx, nrm });
     }
     model.lattice = fitLattice(model);
+    model.lattices = { std: model.lattice, fine: refineLattice(model.lattice) };
     model.parts = {};
     for (const p of DETACHABLE) {
       const verts = model.chunks.filter((c) => c.part === p).map((c) => c.pos);
@@ -90,6 +91,17 @@ function fitLattice(model) {
     wheels: ws.map((w) => [Math.sign(w.x) * wx, wy, w.z > 0 ? zF : zR, w.z > 0, w.corner]),
     wheelR: r,
   };
+}
+
+// Fine truss: halve the spacing everywhere (5 x 3 x 9 box + a 3-wide roof grid).
+export function refineLattice(L) {
+  const mid = (a) => a.flatMap((v, i) => (i < a.length - 1 ? [v, (v + a[i + 1]) / 2] : [v]));
+  const roofZ = [...new Set(L.roof.map((r) => r[2]))].sort((a, b) => a - b);
+  const roofY = L.roof[0][1], rw = Math.abs(L.roof[0][0]);
+  const roof = mid(roofZ).flatMap((z) => [[-rw, roofY, z], [0, roofY + 0.04, z], [rw, roofY, z]]);
+  // keep the wheels hung from the same reach as the standard truss
+  const reach = Math.hypot(L.xs[2], L.ys[1] - L.ys[0], L.zs[1] - L.zs[0]);
+  return { ...L, xs: mid(L.xs), ys: mid(L.ys), zs: mid(L.zs), roof, reach, fine: true };
 }
 
 // 4 nodes spanning the panel's face + 1 node set back toward the car (so the set isn't flat).

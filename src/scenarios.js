@@ -1,6 +1,8 @@
 import { boxConvex, wedgeConvex, prismConvex } from './physics.js';
 import { Car, AIDriver } from './car.js';
 import { MODELS, MODEL_NAMES } from './models.js';
+import { buildCircuit } from './track.js';
+import { Race, RaceDriver } from './race.js';
 export { MODEL_NAMES };
 
 export const COLORS = {
@@ -20,7 +22,15 @@ function boundary(world, half, h = 1.6) {
   world.addConvex(boxConvex(-half - 1, h, 0, 1, h, half));
 }
 
-const parked = (world, x, z, yaw, y = 0) => { const i = parkedN++; return new Car(world, { x, z, y, yaw, color: COLORS.parked[i % COLORS.parked.length], model: pickModel(i), parked: true, name: 'parked' }); };
+const parked = (world, x, z, yaw, y = 0) => { const i = parkedN++; return new Car(world, { x, z, y, yaw, color: COLORS.parked[i % COLORS.parked.length], model: pickModel(i), parked: true, name: 'parked', detail: 'std' }); };
+
+// grid slot k (0 = pole) behind the start line
+function gridSpot(path, k) {
+  const pts = path.pts, n = pts.length;
+  const p = pts[(n - 3 - Math.floor(k / 2) * 3 + n) % n];
+  const side = k % 2 ? -1 : 1;
+  return { x: p.x + p.nx * 3.6 * side, z: p.z + p.nz * 3.6 * side, yaw: Math.atan2(p.tx, p.tz) };
+}
 
 export const SCENARIOS = [
   {
@@ -104,6 +114,23 @@ export const SCENARIOS = [
         return new AIDriver(car, () => player, { delay: 1.5 + i * 0.6, throttle: 0.85, lead: 0.7 });
       });
       return { player, ais, goal: 'derby' };
+    },
+  },
+  {
+    key: 'race',
+    name: 'Circuit Race',
+    blurb: 'Three laps against five rivals. Rubbing is racing.',
+    build(world) {
+      const path = buildCircuit(world);
+      const rivals = [];
+      for (let k = 0; k < 5; k++) {
+        const g = gridSpot(path, k);
+        rivals.push(new Car(world, { ...g, color: COLORS.ai[k], model: pickModel(k + 1), name: `rival ${k + 1}` }));
+      }
+      const player = playerCar(world, gridSpot(path, 5));
+      const race = new Race(path, [...rivals, player], { laps: 3, player });
+      const ais = rivals.map((car, k) => new RaceDriver(car, race, { skill: 0.9 + k * 0.025, lane: (k % 2 ? -1 : 1) * 1.5 }));
+      return { player, ais, race, goal: 'race' };
     },
   },
 ];

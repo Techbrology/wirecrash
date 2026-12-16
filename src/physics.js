@@ -21,6 +21,8 @@ export class Node {
     this.contact = false;
     this.nx = 0; this.ny = 1; this.nz = 0; // last contact normal
     this.links = 0;            // intact beams attached
+    // set by car.js (declared here so every node has the same shape, which keeps the hot loops fast)
+    this.local = null; this.g = null; this.part = null; this.wheel = false; this.roof = false; this.structBeams = null;
   }
 }
 
@@ -44,6 +46,7 @@ export class Beam {
     this.solid = !!o.solid;            // collides with other bodies' joints
     this.broken = false;
     this.strain = 0;
+    this.part = null; this.onBreak = null;
     a.links++; b.links++;
   }
 }
@@ -55,6 +58,7 @@ export class Body {
     this.minX = 0; this.minY = 0; this.minZ = 0;
     this.maxX = 0; this.maxY = 0; this.maxZ = 0;
     this.brokenCount = 0;
+    this.car = null; this.part = null; this.ignore = null;
   }
   addNode(n) { n.body = this; this.nodes.push(n); return n; }
   addBeam(b) { this.beams.push(b); return b; }
@@ -187,7 +191,22 @@ export class World {
   }
 
   addBody(b) { this.bodies.push(b); return b; }
-  addConvex(c) { this.convexes.push(c); return c; }
+  addConvex(c) { this.convexes.push(c); this._grid = null; return c; }
+
+  // uniform grid over x/z so each node only tests the colliders near it
+  buildGrid() {
+    const CS = (this._cs = 10), g = (this._grid = new Map());
+    const pad = 0.5;
+    this.convexes.forEach((cv) => {
+      const x0 = Math.floor((cv.cx - cv.rad - pad) / CS), x1 = Math.floor((cv.cx + cv.rad + pad) / CS);
+      const z0 = Math.floor((cv.cz - cv.rad - pad) / CS), z1 = Math.floor((cv.cz + cv.rad + pad) / CS);
+      for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
+        const k = i * 100003 + j;
+        let l = g.get(k); if (!l) g.set(k, (l = []));
+        l.push(cv);
+      }
+    });
+  }
 
   step(dt) {
     const n = Math.max(1, Math.round(dt / this.h));
@@ -261,7 +280,8 @@ export class World {
   }
 
   collideStatic(h) {
-    const convexes = this.convexes;
+    if (!this._grid) this.buildGrid();
+    const grid = this._grid, CS = this._cs, NONE = [];
     for (const body of this.bodies) {
       for (const n of body.nodes) {
         // ground plane
@@ -272,6 +292,7 @@ export class World {
           this.contactResponse(n, 0, 1, 0, depth);
           if (vin > 7 && this.events.length < 256) this.events.push({ type: 'hit', x: n.x, y: 0.02, z: n.z, speed: vin, body });
         }
+        const convexes = grid.get(Math.floor(n.x / CS) * 100003 + Math.floor(n.z / CS)) || NONE;
         for (let ci = 0; ci < convexes.length; ci++) {
           const cv = convexes[ci];
           const ex = n.x - cv.cx, ey = n.y - cv.cy, ez = n.z - cv.cz;
@@ -316,7 +337,7 @@ export class World {
   collideBodies(h) {
     const bodies = this.bodies;
     for (const b of bodies) b.updateAABB();
-    const pad = 0.9;
+    const pad = 0.6;
     for (let i = 0; i < bodies.length; i++) {
       const A = bodies[i];
       for (let j = i + 1; j < bodies.length; j++) {
@@ -332,7 +353,7 @@ export class World {
 
   collidePair(A, B, h) {
     // limit candidates to nodes inside the overlap region
-    const pad = 0.9;
+    const pad = 0.6;
     const box = this._box || (this._box = [0, 0, 0, 0, 0, 0]);
     box[0] = Math.max(A.minX, B.minX) - pad; box[1] = Math.min(A.maxX, B.maxX) + pad;
     box[2] = Math.max(A.minY, B.minY) - pad; box[3] = Math.min(A.maxY, B.maxY) + pad;

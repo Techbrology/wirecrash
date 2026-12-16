@@ -23,11 +23,13 @@ then visit <http://localhost:8000>.
 | W A S D / arrows | drive (S/down brakes, then reverses) |
 | Space | handbrake |
 | R | reset scenario |
-| 1 – 5 | pick scenario |
+| Enter | back on your wheels (in a race: back on the track) |
+| 1 – 6 | pick scenario |
 | T | slow motion |
 | C | camera: chase / orbit / cinema |
 | V | view: model / x-ray / wires |
 | B | switch car (Phoenix, Kiri, Fairheaven, Illinois) |
+| F | truss detail: standard / fine (saved between visits) |
 | Mouse drag, wheel | orbit, zoom |
 | G | toggle auto slow-mo on big impacts |
 | M | mute |
@@ -42,6 +44,7 @@ Touch devices get on-screen buttons.
 3. **Head-On** – a rival car drives straight at you
 4. **Mega Ramp** – launch into a stack of cars
 5. **Derby Arena** – four AI hunters; wreck them before they wreck you
+6. **Circuit Race** – three laps of a 1 km walled circuit against five AI rivals, with a countdown, lap times, positions and a minimap
 
 ## How the physics works
 
@@ -70,7 +73,16 @@ Touch devices get on-screen buttons.
 
 - Four wheel nodes hang off the chassis on softer "suspension" beams.
 - A simple tire model works on each wheel's cluster of nodes: it removes lateral slip and applies drive/brake force, limited by a friction circle (so you can slide and drift).
+- Each tire's grip follows the weight it carries (front/rear split from the center of mass), with a slight bias to the rear so the car understeers at the limit instead of spinning. The handbrake still kicks the tail out.
 - If a wheel's beams all snap, that wheel stops driving.
+- **Truss detail.** *Standard* is a 3×2×5 box plus roof (~60 nodes, ~350 beams). *Fine* halves the spacing: 5×3×9 plus a roof grid (~170 nodes, ~1,400 beams), with the same total mass and the beams softened so it crashes like the standard car but dents in finer detail. It costs about twice the physics time; parked cars always use the standard truss.
+
+`src/race.js`, `src/track.js` — racing
+
+- The circuit is a closed Catmull-Rom spline resampled every 3 m, walled with short red/white barrier blocks. A uniform grid in the physics world keeps wall collisions cheap.
+- AI racers steer at a look-ahead point on their lane and plan speed from the tightest corner within braking distance (v = √(a·R)). They back out when stuck and are put back on the track if flipped.
+
+Particles: sparks (impacts, snapping beams, bodywork scraping the ground), tire smoke when sliding, dust and metal debris on impacts and torn-off panels, glass shards, and dark smoke from badly wrecked cars.
 
 ## Files
 
@@ -78,7 +90,9 @@ Touch devices get on-screen buttons.
 index.html        UI + styles
 src/physics.js    nodes, beams, world, colliders
 src/car.js        car construction, tire model, AI driver
-src/scenarios.js  the five levels
+src/scenarios.js  the six levels
+src/track.js      race circuit: spline, waypoints, barriers
+src/race.js       race rules (laps, positions) and the racing AI
 src/models.js     model loading, lattice fitting, skinning
 src/render3d.js   three.js renderer (rigged bodies, wheels, wire overlay)
 assets/cars/      car meshes, one header (.json) + binary geometry (.bin) per car

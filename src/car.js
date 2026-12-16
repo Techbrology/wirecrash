@@ -1,5 +1,6 @@
 // Soft-body car: a truss of nodes & beams with four wheel nodes and a simple tire model.
 import { Node, Beam, Body, GRAVITY } from './physics.js';
+import { refineLattice } from './models.js';
 
 // Default lattice (used when no model is given, e.g. headless tests).
 // +x is the car's left, +z is forward.
@@ -10,7 +11,12 @@ export const DEFAULT_LATTICE = {
   wheelR: 0.36,
 };
 
+const FINE_DEFAULT = refineLattice(DEFAULT_LATTICE);
+
 export const SOFTNESS = { value: 0.55 };
+export const FINE_COMPLIANCE = { value: 1.0 };
+// truss detail: 'std' (3x2x5 box) or 'fine' (5x3x9 box, ~3x the beams)
+export const DETAIL = { value: 'std' };
 
 export const TUNE = {
   engine: 13,      // m/s^2 at standstill
@@ -21,6 +27,8 @@ export const TUNE = {
   mu: 1.0,         // tire friction coefficient
   latKill: 0.35,   // fraction of lateral slip removed per substep (before friction limit)
   maxSteer: 0.55,
+  gripFront: 0.94,
+  gripRear: 1.08,
 };
 
 // how far (m) a panel can be pulled or pushed off its mounts before a bolt lets go
@@ -31,13 +39,17 @@ export const PART_BREAK = { bumperF: 0.13, bumperR: 0.13, hood: 0.17, trunk: 0.1
 const ldist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 export class Car {
-  constructor(world, { x = 0, y = 0, z = 0, yaw = 0, color = '#38f6ff', name = 'car', speed = 0, parked = false, model = null } = {}) {
+  constructor(world, { x = 0, y = 0, z = 0, yaw = 0, color = '#38f6ff', name = 'car', speed = 0, parked = false, model = null, detail = DETAIL.value } = {}) {
     this.world = world;
     this.color = color;
     this.name = name;
     this.parked = parked;
     this.model = model;
-    const LAT = model ? model.lattice : DEFAULT_LATTICE;
+    this.detail = detail === 'fine' ? 'fine' : 'std';
+    const LAT = model ? model.lattices[this.detail] : this.detail === 'fine' ? FINE_DEFAULT : DEFAULT_LATTICE;
+    const nChassis = LAT.xs.length * LAT.ys.length * LAT.zs.length;
+    // same total mass whatever the detail
+    const chassisMass = 30 / nChassis, roofMass = 2.4 / LAT.roof.length;
     this.ctrl = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
     this.steerAngle = 0;
     const body = new Body();
@@ -59,16 +71,17 @@ export class Car {
     const chassis = [];
     LAT.zs.forEach((lz, iz) => LAT.ys.forEach((ly, iy) => LAT.xs.forEach((lx, ix) => {
       // floor nodes are slim vs. the ground so a hard landing bottoms out the springs, not the cabin
-      const n = mk([lx, ly, lz], { mass: 1, r: iy === 0 && model ? 0.15 : 0.22, hr: 0.22, mu: 0.55 });
+      const n = mk([lx, ly, lz], { mass: chassisMass, r: iy === 0 && model ? 0.15 : 0.22, hr: 0.22, mu: 0.55 });
       n.g = [ix, iy, iz];
       chassis.push(n);
     })));
-    const roof = LAT.roof.map((l) => { const n = mk(l, { mass: 0.6, r: 0.22, hr: 0.22, mu: 0.55 }); n.roof = true; return n; });
+    const roof = LAT.roof.map((l) => { const n = mk(l, { mass: roofMass, r: 0.22, hr: 0.22, mu: 0.55 }); n.roof = true; return n; });
     const shell = chassis.concat(roof);
     this.shell = shell;
 
     const dzs = LAT.zs[1] - LAT.zs[0];
-    const diag = Math.hypot(LAT.xs[2], LAT.ys[1] - LAT.ys[0], dzs);
+    const diag = Math.hypot(LAT.xs[1] - LAT.xs[0], LAT.ys[1] - LAT.ys[0], dzs);
+    const reach = LAT.reach || diag;
     const sameFace = (a, b) => {
       if (a.roof || b.roof) return true;
       return a.g[0] === b.g[0] || a.g[1] === b.g[1] || a.g[2] === b.g[2];
@@ -91,10 +104,10 @@ export class Car {
       const cluster = [n];
       for (const m of chassis) {
         const d = ldist(n.local, m.local);
-        if (d <= diag * 0.9) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
-        if (d <= diag * 0.7) cluster.push(m);
+        if (d <= reach * 0.9) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
+        if (d <= reach * 0.7) cluster.push(m);
       }
-      return { node: n, front, corner, cluster, spin: 0, side: Math.sign(lx) };
+      return { node: n, front, corner, cluster, spin: 0, side: Math.sign(lx), slip: 0, scale: 1, grip: 1 };
     });
 
     // detachable panels: a small node set per part, bolted to the shell
@@ -103,18 +116,31 @@ export class Car {
     if (model) for (const [name, pd] of Object.entries(model.parts)) this.addPart(name, pd, mk, shell, body);
 
     const pick = (f) => chassis.filter((n) => f(n.g));
-    const nz = LAT.zs.length - 1;
-    this.frontRow = pick((g) => g[2] === nz - 1);
-    this.rearRow = pick((g) => g[2] === 1);
-    this.leftSide = pick((g) => g[0] === 2 && g[2] >= 1 && g[2] <= nz - 1);
-    this.rightSide = pick((g) => g[0] === 0 && g[2] >= 1 && g[2] <= nz - 1);
+    const nz = LAT.zs.length - 1, nx = LAT.xs.length - 1, inset = this.detail === 'fine' ? 2 : 1;
+    // rows a little inside the crumple zones give a steady frame for steering and the camera
+    this.frontRow = pick((g) => g[2] === nz - inset);
+    this.rearRow = pick((g) => g[2] === inset);
+    this.leftSide = pick((g) => g[0] === nx && g[2] >= inset && g[2] <= nz - inset);
+    this.rightSide = pick((g) => g[0] === 0 && g[2] >= inset && g[2] <= nz - inset);
     const corner = (ix, iz) => pick((g) => g[0] === ix && g[1] === 0 && g[2] === iz)[0];
-    this.shadowNodes = [corner(2, nz), corner(0, nz), corner(0, 0), corner(2, 0)];
+    this.shadowNodes = [corner(nx, nz), corner(0, nz), corner(0, 0), corner(nx, 0)];
 
     let M = 0; for (const n of body.nodes) M += n.mass;
     let CM = 0; for (const w of this.wheels) for (const n of w.cluster) CM += n.mass;
     this.mass = M;
     this.forceScale = M / CM;
+    // each tire's grip follows the weight it carries (front/rear split from the center of mass)
+    let zc = 0; for (const n of body.nodes) zc += n.local[2] * n.mass; zc /= M;
+    const axle = (front) => { const ws = this.wheels.filter((w) => w.front === front); return ws.reduce((a, w) => a + w.node.local[2], 0) / ws.length; };
+    const zf = axle(true), zr = axle(false);
+    this.wheelbase = zf - zr;
+    const fracF = Math.max(0.35, Math.min(0.65, (zc - zr) / (zf - zr)));
+    for (const w of this.wheels) {
+      let cm = 0; for (const n of w.cluster) cm += n.mass;
+      const load = (M * (w.front ? fracF : 1 - fracF)) / 2;
+      w.scale = load / cm;
+      w.grip = w.front ? TUNE.gripFront : TUNE.gripRear; // slight understeer bias: the tail stays planted
+    }
 
     this.pos = { x, y, z }; this.vel = { x: 0, y: 0, z: 0 };
     this.f = { x: s, y: 0, z: c }; this.r = { x: -c, y: 0, z: s }; this.u = { x: 0, y: 1, z: 0 };
@@ -205,9 +231,23 @@ export class Car {
     this.detachPending.length = 0;
   }
 
+  // put the car back on its wheels at (x, z) facing yaw; dents stay (they live in the beams' rest lengths)
+  respawn(x, z, yaw, y = 0.15) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    for (const n of this.body.nodes) {
+      const l = n.local;
+      n.x = n.px = x + l[0] * c + l[2] * s;
+      n.y = n.py = y + l[1];
+      n.z = n.pz = z - l[0] * s + l[2] * c;
+    }
+    this.steerAngle = 0;
+    this.updateFrame();
+  }
+
   // 0 = stiff truss, 1 = jelly
   setSoftness(s) {
-    const shell = 2e-5 * Math.pow(400, s);
+    // finer truss = more, shorter beams in parallel: soften each so the car feels the same
+    const shell = 2e-5 * Math.pow(400, s) * (this.detail === 'fine' ? FINE_COMPLIANCE.value : 1);
     for (const b of this.body.beams) {
       const wheel = b.a.wheel || b.b.wheel;
       b.compliance = wheel ? shell * 2.5 + 2e-4 : shell;
@@ -265,10 +305,11 @@ export class Car {
     const ctrl = this.ctrl;
     const F = this.f, R = this.r;
     if (this.u.y < 0.25) return; // on its side / roof: no traction
-    const scale = this.forceScale;
-    const maxBase = TUNE.mu * GRAVITY * h * scale;
     for (const w of this.wheels) {
       const n = w.node;
+      const scale = w.scale;
+      const maxBase = TUNE.mu * w.grip * GRAVITY * h * scale;
+      w.slip = 0;
       if (!n.contact || n.links <= 0) continue;
       const ang = w.front ? this.steerAngle : 0;
       const ca = Math.cos(ang), sa = Math.sin(ang);
@@ -303,13 +344,15 @@ export class Car {
 
       const hand = (ctrl.handbrake > 0 && !w.front) || this.parked;
       if (hand) dvf = -vf * 0.5;
-      const maxDv = maxBase * (hand ? 0.55 : 1);
+      const maxDv = maxBase * (hand && !this.parked ? 0.3 : hand ? 0.55 : 1);
       let dvl = -vl * TUNE.latKill * (hand ? 0.3 : 1);
       // friction circle, lateral grip first
       if (Math.abs(dvl) > maxDv) dvl = Math.sign(dvl) * maxDv;
       const rem = Math.sqrt(Math.max(0, maxDv * maxDv - dvl * dvl));
       if (Math.abs(dvf) > rem) dvf = Math.sign(dvf) * rem;
 
+      // how hard this tire is sliding (m/s), for smoke and sound
+      w.slip = Math.max(Math.abs(vl + dvl), hand ? Math.abs(vf) : 0);
       const ax = (hx * dvf + sx * dvl) * h, ay = (hy * dvf + sy * dvl) * h, az = (hz * dvf + sz * dvl) * h;
       for (const c of w.cluster) { c.px -= ax; c.py -= ay; c.pz -= az; }
     }

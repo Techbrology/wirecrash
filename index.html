@@ -19,9 +19,9 @@
   #brand h1 { margin: 0; font-size: 22px; letter-spacing: 0.32em; font-weight: 700; color: var(--cyan); text-shadow: 0 0 12px rgba(56, 246, 255, 0.6); }
   #brand .sub { font-size: 11px; color: var(--dim); letter-spacing: 0.12em; margin-top: 4px; }
 
-  #tabs { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 62vw; }
-  #tabs button { pointer-events: auto; font: inherit; font-size: 12px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
-    padding: 7px 11px; border-radius: 3px; cursor: pointer; letter-spacing: 0.04em; backdrop-filter: blur(4px); }
+  #tabs { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 94vw; }
+  #tabs button { pointer-events: auto; font: inherit; font-size: 11.5px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+    padding: 6px 9px; border-radius: 3px; cursor: pointer; letter-spacing: 0.04em; backdrop-filter: blur(4px); }
   #tabs button span { color: var(--dim); margin-right: 7px; }
   #tabs button:hover { border-color: rgba(56, 246, 255, 0.5); }
   #tabs button.on { border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 14px rgba(56, 246, 255, 0.25) inset; }
@@ -42,7 +42,9 @@
   #soft { pointer-events: auto; width: 100%; margin: 6px 0 0; accent-color: var(--cyan); cursor: pointer; }
   #cars { display: flex; gap: 4px; margin-top: 5px; }
   #cars button { pointer-events: auto; flex: 1; font: inherit; font-size: 10.5px; color: var(--ink); background: rgba(255,255,255,0.05); border: 1px solid var(--line); padding: 5px 4px; border-radius: 3px; cursor: pointer; }
-  #cars button.on { border-color: var(--cyan); color: var(--cyan); }
+  #cars button.on, .seg button.on { border-color: var(--cyan); color: var(--cyan); }
+  .seg { display: flex; gap: 4px; margin-top: 5px; }
+  .seg button { pointer-events: auto; flex: 1; font: inherit; font-size: 10.5px; color: var(--ink); background: rgba(255,255,255,0.05); border: 1px solid var(--line); padding: 5px 4px; border-radius: 3px; cursor: pointer; letter-spacing: 0.08em; }
   #loading { position: fixed; bottom: 30%; left: 50%; transform: translateX(-50%); color: var(--dim); letter-spacing: 0.3em; font-size: 12px; z-index: 6; }
   #help { bottom: 20px; right: 20px; background: var(--panel); border: 1px solid var(--line); padding: 12px 16px; border-radius: 4px; font-size: 11.5px; line-height: 1.75; color: var(--dim); backdrop-filter: blur(4px); }
   #help { display: grid; grid-template-columns: auto auto; column-gap: 14px; }
@@ -67,12 +69,26 @@
   #intro h2 { font-size: clamp(34px, 8vw, 76px); letter-spacing: 0.35em; margin: 0 0 0 0.35em; color: var(--cyan); text-shadow: 0 0 30px rgba(56, 246, 255, 0.7); }
   #intro p { color: var(--dim); max-width: 520px; line-height: 1.6; font-size: 13px; }
   #intro .go { margin-top: 18px; color: #fff; letter-spacing: 0.3em; font-size: 13px; border: 1px solid var(--cyan); padding: 12px 22px; animation: pulse 1.6s infinite; }
+  #count { top: 34%; left: 50%; transform: translate(-50%, -50%); font-size: 84px; font-weight: 700; color: #fff; letter-spacing: 0.1em; text-shadow: 0 0 30px rgba(56, 246, 255, 0.8); }
+  #map { top: 60px; right: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; display: none; }
+  #map.show { display: block; }
+  #board { top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--panel); border: 1px solid var(--cyan); border-radius: 4px; padding: 18px 24px; min-width: 300px; display: none; backdrop-filter: blur(6px); }
+  #board.show { display: block; }
+  #board b { display: block; text-align: center; font-size: 26px; letter-spacing: 0.25em; color: var(--cyan); margin-bottom: 12px; }
+  #board div { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; color: var(--ink); }
+  #board div.me { color: #fff; font-weight: 700; }
+  #board div span { color: var(--dim); width: 26px; }
+  #board div i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  #board div em { margin-left: auto; font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; }
+  #board small { display: block; text-align: center; margin-top: 12px; color: var(--dim); letter-spacing: 0.15em; }
   @keyframes pulse { 50% { box-shadow: 0 0 24px rgba(56, 246, 255, 0.5); } }
 
+  @media (max-width: 1180px) { #brand { display: none; } }
   @media (max-width: 900px), (max-height: 560px) {
     #help { display: none; }
     #dash { transform: scale(0.8); transform-origin: bottom left; }
     #brand { display: none; }
+    #map { transform: scale(0.75); transform-origin: top right; }
   }
   #touch { display: none; }
   @media (pointer: coarse) {
@@ -84,6 +100,7 @@
     #tabs button { padding: 6px 8px; font-size: 11px; }
     #brand { display: none; }
     #info { top: 74px; }
+    #map { right: 72px; top: 104px; transform: scale(0.65); transform-origin: top right; }
   }
   .tb { position: fixed; pointer-events: auto; width: 74px; height: 74px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
     font: inherit; font-size: 22px; display: flex; align-items: center; justify-content: center; touch-action: none; }
@@ -100,6 +117,9 @@
 <div id="slowmo" class="hud">SLOW-MO</div>
 <div id="hint" class="hud"></div>
 <div id="toast" class="hud"></div>
+<div id="count" class="hud"></div>
+<canvas id="map" class="hud" width="190" height="190"></canvas>
+<div id="board" class="hud"></div>
 
 <div id="dash" class="hud">
   <div id="speedrow"><div id="speed">0</div><small>KM/H</small></div>
@@ -107,6 +127,8 @@
   <div id="inttrack"><div id="intbar"></div></div>
   <div class="label"><span>SOFTNESS</span><span id="softval">55</span></div>
   <input id="soft" type="range" min="0" max="100" value="55">
+  <div class="label"><span>TRUSS</span><span>F</span></div>
+  <div id="detail" class="seg"><button data-d="std">STANDARD</button><button data-d="fine">FINE</button></div>
   <div class="label"><span>CAR</span><span>B</span></div>
   <div id="cars"></div>
 </div>
@@ -115,11 +137,13 @@
   <b>W A S D</b><span>drive</span>
   <b>SPACE</b><span>handbrake</span>
   <b>R</b><span>reset</span>
-  <b>1 – 5</b><span>scenario</span>
+  <b>1 – 6</b><span>scenario</span>
+  <b>ENTER</b><span>back on your wheels</span>
   <b>T</b><span>slow-mo</span>
   <b>C</b><span>camera mode</span>
   <b>V</b><span>view: model / x-ray / wires</span>
   <b>B</b><span>switch car</span>
+  <b>F</b><span>truss: standard / fine</span>
   <b>DRAG</b><span>orbit camera</span>
   <b>WHEEL</b><span>zoom</span>
   <b>G</b><span>auto slow-mo</span>
@@ -137,6 +161,7 @@
   <button class="tb small" data-act="slow" style="right:12px;top:170px">SLOW</button>
   <button class="tb small" data-act="cam" style="right:12px;top:230px">CAM</button>
   <button class="tb small" data-act="view" style="right:12px;top:290px">VIEW</button>
+  <button class="tb small" data-act="recover" style="right:12px;top:350px">FLIP</button>
 </div>
 
 <div id="loading"></div>
