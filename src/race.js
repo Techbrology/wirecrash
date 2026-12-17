@@ -139,7 +139,8 @@ export class RaceDriver {
       const prevLane = this.gapLane ?? lane;
       let best = lane, bc = Infinity;
       for (const [lo, hi] of p.free) {
-        const c = Math.max(lo, Math.min(hi, lane)), cost = Math.abs(c - lane) + 0.6 * Math.abs(c - prevLane);
+        const m = hi - lo > 6 ? 1.5 : 0; // in a wide gap, aim well inside it, not at its edge
+        const c = Math.max(lo + m, Math.min(hi - m, lane)), cost = Math.abs(c - lane) + 0.6 * Math.abs(c - prevLane);
         if (cost < bc) { bc = cost; best = c; }
       }
       lane = this.gapLane = best;

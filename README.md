@@ -25,7 +25,7 @@ then visit <http://localhost:8000>.
 | Shift | jet boost: thrust straight out of the back, wheels or not (about 4 s of fuel, refills when you let go) |
 | R | reset scenario |
 | Enter | back on your wheels (in a race: back on the track) |
-| 1 – 9 | pick scenario |
+| 1 – 9, 0 | pick scenario |
 | T | slow motion |
 | C | camera: chase / orbit / cinema |
 | V | view: model / x-ray / wires |
@@ -70,12 +70,13 @@ The start screen asks whether you're on **PC** or **mobile** (it remembers your 
 7. **Oval Sprint** (easy) – a wide 900 m oval, nine cars starting three abreast, gentler AI
 8. **Country Loop** (easy-medium) – a 950 m track of sweeping bends with twelve cars
 9. **Downhill Dash** – point to point down a 720 m mountain road on stilts, 46 m of drop, eight cars. Blocks, gates and pillar slaloms on the road; fall off and you're put back on
+10. **Big Slope** (key 0) – one wide, steady 850 m hillside at 17%, 80 m across, ten cars. Hazard blocks, pillars and orange kickers scattered over the slope; pick your own line.
 
 ## Playing online
 
 Press **O** (or **PLAY ONLINE** in the left panel), pick a name and **create a room**. Send the link (or the 6-letter code) to friends; up to 8 players.
 
-- The host (whoever made the room) picks the scenario with 1–9 or the tabs, and **R** restarts it for everyone. Guests' **R** puts them back at their start spot.
+- The host (whoever made the room) picks the scenario with 1–9 and 0 or the tabs, and **R** restarts it for everyone. Guests' **R** puts them back at their start spot.
 - Every scenario works online. The host's machine runs the AI racers, derby hunters and parked cars; in races humans fill the back of the grid and the AI fills the rest.
 - If the host leaves, the next player takes over and the scenario restarts.
 - No slow-mo or pause online.

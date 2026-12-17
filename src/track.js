@@ -1,5 +1,5 @@
 // Race circuit: a closed spline sampled into evenly spaced waypoints, walled on both sides.
-import { boxConvex, orientedBoxConvex, prismConvex, roadPieceConvex } from './physics.js';
+import { boxConvex, orientedBoxConvex, prismConvex, roadPieceConvex, wedgeConvex } from './physics.js';
 
 // control points (x, z) of the circuit, driven in this order
 export const CIRCUIT = [
@@ -172,22 +172,7 @@ export function buildDownhill(world, { length: L, height: H0, width: W } = DOWNH
     s += 42;
   }
 
-  // where a car's center can be at each point: the gaps between obstacles from 20 m behind to 27 m ahead
-  const edge = W / 2 - 1.8;
-  for (let i = 0; i < n; i++) {
-    const near = obstacles.filter((o) => o.i >= i - 7 && o.i <= i + 9);
-    const free = [];
-    let lo = null;
-    for (let c = -edge; c <= edge + 1e-6; c += 0.2) {
-      const ok = near.every((o) => Math.abs(c - o.lat) >= o.half + 2.0);
-      if (ok && lo == null) lo = c;
-      if (!ok && lo != null) { free.push([lo, c - 0.2]); lo = null; }
-    }
-    if (lo != null) free.push([lo, edge]);
-    pts[i].free = free.length ? free : [[-0.5, 0.5]];
-    const wide = pts[i].free.reduce((a, f) => (f[1] - f[0] > a[1] - a[0] ? f : a));
-    pts[i].ai = (wide[0] + wide[1]) / 2;
-  }
+  planGaps(pts, obstacles, W);
 
   // start and finish gantries, a checkered line at the finish
   for (const [i, kind] of [[start, 'barrierA'], [finish, 'barrierB']]) {
@@ -201,5 +186,143 @@ export function buildDownhill(world, { length: L, height: H0, width: W } = DOWNH
     }
   }
 
+  return { pts, step, width: W, length: L, open: true, start, finish, obstacles };
+}
+
+// where a car's center can be at each point: the gaps between obstacles from 20 m behind to 27 m ahead
+function planGaps(pts, obstacles, W) {
+  const edge = W / 2 - 1.8, n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const near = obstacles.filter((o) => o.i >= i - 7 && o.i <= i + 9);
+    const free = [];
+    let lo = null;
+    for (let c = -edge; c <= edge + 1e-6; c += 0.2) {
+      const ok = near.every((o) => Math.abs(c - o.lat) >= o.half + 2.0);
+      if (ok && lo == null) lo = c;
+      if (!ok && lo != null) { free.push([lo, c - 0.2]); lo = null; }
+    }
+    if (lo != null) free.push([lo, edge]);
+    pts[i].free = free.length ? free : [[-0.5, 0.5]];
+    const wide = pts[i].free.reduce((a, f) => (f[1] - f[0] > a[1] - a[0] ? f : a));
+    pts[i].ai = Math.abs(wide[0] + wide[1]) / 2 < 0.01 ? 0 : (wide[0] + wide[1]) / 2;
+  }
+}
+
+// ---------------- the big slope: one wide, straight, steady hillside ----------------
+// A flat deck at the top, an 80 m wide slope falling at 17 %, a run-off and a tyre wall at the bottom.
+// Driving downhill is toward -z. Blocks and pillars to dodge, kicker ramps to launch off.
+export const SLOPE = { length: 850, grade: 0.17, width: 80 };
+
+export function buildSlope(world, { length: L, grade, width: W } = SLOPE) {
+  const H = L * grade, deck = 50, runoff = 130, hw = W / 2;
+  const add = (cv) => { world.addConvex(cv); return cv; };
+  const surfY0 = (z) => (z >= L ? H : z <= 0 ? 0 : (H * z) / L);
+  // ground height including the rounded crest (20 m either side of the top edge)
+  const BF = 35; // the bottom is rounded over 35 m either side (it sits on top of the hill and the ground)
+  const surfY = (z) => {
+    if (z > -BF && z < BF) {
+      const yb = surfY0(BF), t = (BF - z) / (2 * BF); // z is linear in t here (control point midway)
+      return (1 - t) * (1 - t) * yb;
+    }
+    if (z <= L - 20 || z >= L + 20) return surfY0(z);
+    // solve the crest curve's z(t) for t (quadratic), then its y
+    const a = (L + 20) - 2 * L + (L - 20), b = -2 * (L + 20) + 2 * L, c = (L + 20) - z;
+    const t = Math.abs(a) < 1e-9 ? -c / b : (-b - Math.sqrt(Math.max(0, b * b - 4 * a * c))) / (2 * a);
+    const u = 1 - t;
+    return u * u * H + 2 * u * t * H + t * t * surfY0(L - 20);
+  };
+
+  // the hill itself, the flat deck, and a rounded crest between them (R ~240 m, so cars don't take off
+  // there): the crest pieces follow a curve from FIL m before the corner to FIL m after it.
+  // Faces where pieces meet never push.
+  const FIL = 20, z1 = L - FIL, z2 = L + FIL, y1 = surfY(z1);
+  const hill = add(wedgeConvex(0, 0, W + 4, z1, y1));
+  hill.kind = 'hill';
+  hill.planes[1].seam = true;
+  const top = add(boxConvex(0, H / 2, z2 + (L + deck - z2) / 2, hw + 2, H / 2, (L + deck - z2) / 2));
+  top.kind = 'hill';
+  top.planes[3].seam = true;
+  const fill = add(boxConvex(0, (y1 - 1) / 2, L, hw + 2, (y1 - 1) / 2, FIL));
+  fill.kind = 'hill';
+  const crest = (t) => { // quadratic curve from (z2, H) over the corner (L, H) to (z1, y1)
+    const u = 1 - t;
+    return { x: 0, y: u * u * H + 2 * u * t * H + t * t * y1, z: u * u * z2 + 2 * u * t * L + t * t * z1 };
+  };
+  const CN = 8;
+  for (let k = 0; k < CN; k++) {
+    const A = crest(k / CN), B = crest((k + 1) / CN), Pm = crest(Math.max(0, k - 1) / CN), Pn = crest(Math.min(CN, k + 2) / CN);
+    const d = (a, b) => { const v = [b.x - a.x, b.y - a.y, b.z - a.z], l = Math.hypot(...v); return v.map((x) => x / l); };
+    const din = k === 0 ? [0, 0, -1] : d(Pm, A), dout = k === CN - 1 ? [0, -H / Math.hypot(L, H), -L / Math.hypot(L, H)] : d(B, Pn);
+    add(roadPieceConvex([A.x, A.y, A.z], [B.x, B.y, B.z], din, dout, hw + 2, 3, 'hill'));
+  }
+  // the rounded bottom: curve pieces from the slope at z = BF to the flat at z = -BF
+  {
+    const yb = surfY0(BF), slopeDir = [0, -H / Math.hypot(L, H), -L / Math.hypot(L, H)];
+    const P = (t) => ({ x: 0, y: (1 - t) * (1 - t) * yb, z: BF - 2 * BF * t });
+    const BN = 10, d = (a, b) => { const v = [b.x - a.x, b.y - a.y, b.z - a.z], l = Math.hypot(...v); return v.map((x) => x / l); };
+    for (let k = 0; k < BN; k++) {
+      const A = P(k / BN), B = P((k + 1) / BN);
+      const din = k === 0 ? slopeDir : d(P((k - 1) / BN), A), dout = k === BN - 1 ? [0, 0, -1] : d(B, P((k + 2) / BN));
+      add(roadPieceConvex([A.x, A.y, A.z], [B.x, B.y, B.z], din, dout, hw + 2, 3, 'hill'));
+    }
+  }
+  // markings: a line across every 25 m, edge lines, and a checkered finish
+  const at = (x, z) => [x, surfY(z) + 0.04, z];
+  hill.stripes = [];
+  for (let z = 50; z < z1; z += 25) hill.stripes.push([at(-hw + 1, z), at(hw - 1, z)]);
+  for (const x of [-hw + 1, hw - 1]) hill.stripes.push([at(x, BF), at(x, z1)]);
+  for (let x = -hw + 1; x < hw - 1; x += 4) hill.stripes.push([at(x, -15), at(x + 2, -15)]);
+
+  // rails down both sides (one piece per section; end faces are seams)
+  const slopeLen = Math.hypot(L, H), dn = [0, -H / slopeLen, -L / slopeLen]; // downhill unit vector
+  const nrm = [0, L / slopeLen, -H / slopeLen];                              // the slope's "up"
+  for (const side of [-1, 1]) {
+    const x = side * (hw + 0.5);
+    // (reaching 1 m below the surface lines, so there's no gap under them over the rounded crest)
+    add(orientedBoxConvex([x, H + 0.2, L + deck / 2], [1, 0, 0], [0, 1, 0], [0, 0, -1], 0.5, 1.2, deck / 2 + 0.5, 'barrierA').seam());
+    add(orientedBoxConvex([x, H / 2 + nrm[1] * 0.2, L / 2 + nrm[2] * 0.2], [1, 0, 0], nrm, dn, 0.5, 1.2, slopeLen / 2 + 0.5, side > 0 ? 'barrierB' : 'barrierA').seam());
+    add(orientedBoxConvex([x, 0.6, -runoff / 2], [1, 0, 0], [0, 1, 0], [0, 0, -1], 0.5, 0.8, runoff / 2 + 0.5, 'barrierA').seam());
+  }
+  // tyre wall at the bottom of the run-off
+  add(boxConvex(0, 1.2, -runoff - 1, hw + 1, 1.2, 1)).kind = 'barrierB';
+
+  // the line down the middle, as race waypoints (every 3 m of ground distance)
+  const step = 3, pts = [];
+  for (let z = L + deck - 6; z >= -runoff + 6; z -= step) pts.push({ x: 0, y: surfY(z), z, tx: 0, tz: -1, nx: -1, nz: 0, k: 0 });
+  pts.forEach((p, i) => (p.s = i * step));
+  const n = pts.length, idxAt = (z) => Math.round((L + deck - 6 - z) / step);
+  const start = idxAt(L), finish = idxAt(-15);
+
+  // seeded random, so every player gets the same hill
+  let seed = 917;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const on = (z, lat, up = 0) => [-lat + nrm[0] * up, surfY(z) + nrm[1] * up, z + nrm[2] * up]; // lat is along the path normal (-x)
+  const obstacles = [];
+  const ex = [1, 0, 0];
+  for (let z = L - 60; z > 40; z -= 26 + rnd() * 10) {
+    const count = 1 + Math.floor(rnd() * 3);
+    for (let k = 0; k < count; k++) {
+      const lat = (rnd() * 2 - 1) * (hw - 6), kind = rnd();
+      const i = idxAt(z);
+      if (kind < 0.45) {
+        const hx = 1.2 + rnd() * 2;
+        add(orientedBoxConvex(on(z, lat, 0.5), ex, nrm, dn, hx, 1.0, 1.0, 'hazard'));
+        obstacles.push({ i, lat, half: hx });
+      } else if (kind < 0.8) {
+        const [px, , pz] = on(z, lat);
+        add(prismConvex(px, pz, 0.9, surfY(pz) + 2.6, 8));
+        obstacles.push({ i, lat, half: 0.9 });
+      } else {
+        // kicker: a ramp tipped up 14 degrees from the slope, its uphill end flush with the surface
+        const a = 0.24, ca = Math.cos(a), sa = Math.sin(a), len = 7, hy = 1.5;
+        const ez = dn.map((v, j) => v * ca + nrm[j] * sa), ey = nrm.map((v, j) => v * ca - dn[j] * sa);
+        const P = on(z + 1, lat, -0.04), c = P.map((v, j) => v + ez[j] * len / 2 - ey[j] * hy);
+        const kick = add(orientedBoxConvex(c, ex, ey, ez, 2.2, hy, len / 2, 'ramp'));
+        kick.planes[3].seam = true; // the uphill end, buried in the slope
+        obstacles.push({ i: idxAt(z - len / 2), lat, half: 2.2 }); // the AI goes round; jumps are for players
+      }
+    }
+  }
+  planGaps(pts, obstacles, W);
   return { pts, step, width: W, length: L, open: true, start, finish, obstacles };
 }

@@ -121,7 +121,7 @@ addEventListener('keydown', (e) => {
     case 'KeyB': pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]); break;
     case 'KeyG': S.autoSlowEnabled = !S.autoSlowEnabled; localStorage.setItem('wirecrash.autoslow', S.autoSlowEnabled ? '1' : '0'); flashHint(`Auto slow-mo ${S.autoSlowEnabled ? 'on' : 'off'}`); break;
     default:
-      if (/^Digit[1-9]$/.test(e.code)) { const n = +e.code.slice(5) - 1; if (n < SCENARIOS.length) choose(n); }
+      if (/^Digit[0-9]$/.test(e.code)) { const n = (+e.code.slice(5) + 9) % 10; if (n < SCENARIOS.length) choose(n); }
   }
 });
 addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) keys.delete(k); });
@@ -221,7 +221,7 @@ function buildTabs() {
   const tabs = $('tabs');
   SCENARIOS.forEach((s, i) => {
     const b = document.createElement('button');
-    b.innerHTML = `<span>${i + 1}</span>${s.name}`;
+    b.innerHTML = `<span>${(i + 1) % 10}</span>${s.name}`;
     b.addEventListener('click', () => { start(); choose(i); b.blur(); });
     tabs.appendChild(b);
   });

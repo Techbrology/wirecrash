@@ -1,7 +1,7 @@
 import { boxConvex, wedgeConvex, prismConvex } from './physics.js';
 import { Car, AIDriver } from './car.js';
 import { MODELS, MODEL_NAMES } from './models.js';
-import { buildCircuit, buildDownhill, CIRCUIT, OVAL, COUNTRY } from './track.js';
+import { buildCircuit, buildDownhill, buildSlope, CIRCUIT, OVAL, COUNTRY } from './track.js';
 import { Race, RaceDriver } from './race.js';
 export { MODEL_NAMES };
 
@@ -79,30 +79,27 @@ function raceScenario({ key, name, blurb, track, width, rivals, laps, skill, acr
 }
 
 // point to point down the hill: grid on the start deck, rows 9 m apart
-function downhillSpot(path, k, across = 3) {
+function downhillSpot(path, k, across = 3, gap = 5.2) {
   const row = Math.floor(k / across), col = k % across;
   const p = path.pts[Math.max(0, path.start - 2 - row * 3)];
-  const lat = (1 - col) * 5.2;
+  const lat = ((across - 1) / 2 - col) * gap;
   return { x: p.x + p.nx * lat, z: p.z + p.nz * lat, y: p.y + 0.15, yaw: Math.atan2(p.tx, p.tz) };
 }
 
-function downhillScenario() {
-  const rivals = 7;
+function downhillScenario({ key, name, blurb, rivals, build, across = 3, gap = 5.2, lanes = [3.5, 0, -3.5] }) {
   return {
-    key: 'downhill', name: 'Downhill Dash',
-    blurb: 'Point to point down a mountain road. Dodge the blocks and pillars. Shift = jet boost.',
+    key, name, blurb,
     build(world, mp = null) {
-      const path = buildDownhill(world);
+      const path = build(world);
       const nAI = !mp ? rivals : mp.role === 'host' ? Math.max(0, rivals - (mp.nPlayers - 1)) : 0;
       const gridBase = !mp || mp.role === 'host' ? nAI : mp.gridBase ?? rivals;
       const cars = [];
       for (let k = 0; k < nAI; k++) {
-        cars.push(new Car(world, { ...downhillSpot(path, k), color: COLORS.ai[k % COLORS.ai.length], model: pickModel(k + 1), name: `rival ${k + 1}`, detail: 'std' }));
+        cars.push(new Car(world, { ...downhillSpot(path, k, across, gap), color: COLORS.ai[k % COLORS.ai.length], model: pickModel(k + 1), name: `rival ${k + 1}`, detail: 'std' }));
       }
-      const player = playerCar(world, downhillSpot(path, gridBase + (mp ? mp.slot : 0)));
+      const player = playerCar(world, downhillSpot(path, gridBase + (mp ? mp.slot : 0), across, gap));
       const race = new Race(path, [...cars, player], { player });
-      const lanes = [3.5, 0, -3.5];
-      const ais = cars.map((car, k) => new RaceDriver(car, race, { skill: 0.85 + 0.12 * (k / Math.max(1, rivals - 1)), lane: lanes[k % 3] }));
+      const ais = cars.map((car, k) => new RaceDriver(car, race, { skill: 0.85 + 0.12 * (k / Math.max(1, rivals - 1)), lane: lanes[k % lanes.length] }));
       return { player, ais, race, goal: 'race', gridBase };
     },
   };
@@ -208,5 +205,12 @@ export const SCENARIOS = [
     key: 'country', name: 'Country Loop', blurb: 'Easy-medium: sweeping bends, eleven rivals, three laps.',
     track: COUNTRY, width: 20, rivals: 11, laps: 3, skill: [0.82, 0.95], across: 3,
   }),
-  downhillScenario(),
+  downhillScenario({
+    key: 'downhill', name: 'Downhill Dash', rivals: 7, build: buildDownhill,
+    blurb: 'Point to point down a mountain road. Dodge the blocks and pillars. Shift = jet boost.',
+  }),
+  downhillScenario({
+    key: 'slope', name: 'Big Slope', rivals: 9, build: buildSlope, across: 5, gap: 7, lanes: [14, 7, 0, -7, -14],
+    blurb: 'One wide, steady 850 m hillside. Pick your line around the blocks and pillars, hit the orange kickers. Shift = jet boost.',
+  }),
 ];
