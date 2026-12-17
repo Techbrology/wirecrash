@@ -10,12 +10,23 @@
 // weights are precomputed once and per frame a vertex is just a weighted sum of nodes.
 
 export const MODELS = {};
-export const MODEL_NAMES = ['phoenix', 'kiri', 'fairheaven', 'illinois'];
+export const MODEL_NAMES = ['phoenix', 'kiri', 'fairheaven', 'illinois', 'negotiator', 'riverside', 'roadster', 'colby',
+  'duke', 'maureen', 'cheetah', 'rancher', 'exterminator', 'canyon'];
 export const MODEL_INFO = {
   phoenix: { label: 'Phoenix' },
   kiri: { label: 'Kiri' },
   fairheaven: { label: 'Fairheaven' },
   illinois: { label: 'Illinois' },
+  negotiator: { label: 'Negotiator' },
+  riverside: { label: 'Riverside' },
+  roadster: { label: 'Roadster' },
+  colby: { label: 'Colby' },
+  duke: { label: 'Duke' },
+  maureen: { label: 'Maureen' },
+  cheetah: { label: 'Cheetah' },
+  rancher: { label: 'Rancher' },
+  exterminator: { label: 'Interceptor' },
+  canyon: { label: 'Canyon' },
 };
 export const DETACHABLE = ['hood', 'trunk', 'bumperF', 'bumperR'];
 

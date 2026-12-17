@@ -29,7 +29,7 @@ then visit <http://localhost:8000>.
 | T | slow motion |
 | C | camera: chase / orbit / cinema |
 | V | view: model / x-ray / wires |
-| B | switch car (Phoenix, Kiri, Fairheaven, Illinois) |
+| B | switch car (14 cars: Phoenix, Kiri, Fairheaven, Illinois, Negotiator, Riverside, Roadster, Colby, Duke, Maureen, Cheetah, Rancher, Interceptor, Canyon) |
 | F | truss detail: standard / fine (saved between visits) |
 | Mouse drag, wheel | orbit, zoom |
 | G | auto slow-mo on big impacts (off by default, remembered) |
@@ -154,6 +154,16 @@ src/main.js       input, camera, HUD, game loop
   - [Kiri '86 - Low poly model](https://sketchfab.com/3d-models/kiri-86-low-poly-model-5c17c582ef9549798f694b660feea42a)
   - [Fairheaven LT '80 - Low poly model](https://sketchfab.com/3d-models/fairheaven-lt-80-low-poly-model-e2678da920cc4be68dbc193727919ffb)
   - [Illinois '90 - Low poly model](https://sketchfab.com/3d-models/illinois-90-low-poly-model-d604871eee5b4181bb298163b0b675b7)
+  - [Negotiator '80 - Low poly model](https://sketchfab.com/3d-models/negotiator-80-low-poly-model-892b2684fb37442299bfad9222cf331c)
+  - [Riverside '88 - Low poly model](https://sketchfab.com/3d-models/riverside-88-low-poly-model-8509a7f82665442592627940b7a1cfab)
+  - [Roadster '00 - Low poly model](https://sketchfab.com/3d-models/roadster-00-low-poly-model-82fd2008ce304df688ec4dfcd42d41ce)
+  - [Colby '80 - Low poly model](https://sketchfab.com/3d-models/colby-80-low-poly-model-bc2f89ad9ace4f45b074b13172c7168f)
+  - [Duke '69 - Low Poly Model](https://sketchfab.com/3d-models/duke-69-low-poly-model-46fed79f600c4fc69e060991f9e3e4f9)
+  - [Maureen '67 - Low Poly model](https://sketchfab.com/3d-models/maureen-67-low-poly-model-e9abc7cb4713498ab04edd9678c44998)
+  - [Cheetah '84 - Low poly Model](https://sketchfab.com/3d-models/cheetah-84-low-poly-model-c967ab4abbc54ae4b7933fd81a86c99c)
+  - [Rancher '50 Custom - Low Poly model](https://sketchfab.com/3d-models/rancher-50-custom-low-poly-model-7f75854aba96417f8279bd9f1b24e6b2)
+  - [Exterminator '00 Interceptor - Low poly model](https://sketchfab.com/3d-models/exterminator-00-interceptor-low-poly-model-c7f7365a7ef64c839ba55e802ff37319)
+  - [Canyon '75 Custom - Low poly model](https://sketchfab.com/3d-models/canyon-75-custom-low-poly-model-bd4c9883b9194ba1ac1c7f22300976b9)
 
   Changes: converted to a compact binary format, re-oriented and grouped into parts, textures downsized to webp, badge meshes removed, paint recolored per car, and the meshes deformed at runtime by the physics.
 - Rendering: [three.js](https://threejs.org) r187, MIT license (`vendor/three/LICENSE`).

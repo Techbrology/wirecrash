@@ -8,7 +8,7 @@ import { MODELS } from './models.js';
 
 const APP_ID = 'techbrology.github.io/wirecrash';
 // bump when cars or scenarios change in a way that breaks play between old and new copies of the game
-export const NET_VERSION = 3;
+export const NET_VERSION = 4;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const newRoomCode = () => Array.from({ length: 6 }, () => CODE_CHARS[(Math.random() * CODE_CHARS.length) | 0]).join('');
 export const cleanCode = (s) => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
