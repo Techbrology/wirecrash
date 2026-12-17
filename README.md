@@ -23,6 +23,8 @@ then visit <http://localhost:8000>.
 | W A S D / arrows | drive (S/down brakes, then reverses) |
 | Space | handbrake |
 | Shift | jet boost: thrust straight out of the back, wheels or not (about 4 s of fuel, refills when you let go) |
+| X | hover mode: the wheels fold flat and become four jets |
+| Q / E | hover: climb / sink (W/S fly forward / back, A/D turn) |
 | R | reset scenario |
 | Enter | back on your wheels (in a race: back on the track) |
 | 1 – 9, 0 | pick scenario |
@@ -38,9 +40,11 @@ then visit <http://localhost:8000>.
 | Volume slider | 50 is normal, 100 is as loud as it goes (a limiter keeps it from crackling); saved between visits |
 | Softness slider | how squishy the cars are (saved between visits) |
 
+**Hover mode (X):** the wheels fold flat and each one turns into a jet. Nothing lifts the car as a whole: the four jets push their own corners along their own axes, and a flight computer trims how hard each one pushes to hold the climb rate, lean the car to fly forward, and vector the jets to turn. A corner bent in a crash stays bent and tips its jet off line, so a damaged car pulls, wobbles and can tumble out of the sky.
+
 The start screen asks whether you're on **PC** or **mobile** (it remembers your last answer).
 
-**Mobile:** drag the steering pad left and right (how far you drag is how hard you steer), with GAS, BRAKE, JET and HAND pedals on the right and FLIP / RESET / CAM / VIEW / SLOW along the bottom. Settings fold away behind a button. Play with the phone sideways; it goes full screen where the browser allows.
+**Mobile:** drag the steering pad left and right (how far you drag is how hard you steer), with GAS, BRAKE, JET and HAND pedals on the right (in hover mode HAND turns into UP / DOWN) and HOVER / FLIP / RESET / CAM / VIEW / SLOW along the bottom. Settings fold away behind a button. Play with the phone sideways; it goes full screen where the browser allows.
 
 **Controller** (any standard gamepad, plug it in and press a button):
 
@@ -55,6 +59,7 @@ The start screen asks whether you're on **PC** or **mobile** (it remembers your 
 | RB | slow motion |
 | Back / View | reset |
 | Start / Menu | show or hide help |
+| Stick click (L3 / R3) | hover mode on / off (then RT climb, LT sink, left stick flies) |
 | D-pad left / right | previous / next scenario |
 | D-pad up / down | switch car / view mode |
 | Right stick | orbit the camera |

@@ -442,6 +442,38 @@ export class Renderer {
     lm.needsUpdate = true;
   }
 
+  // hover jets: a glowing cone out of each folded wheel, along its own (maybe bent) axis, as long as it pushes
+  updateFlames(v) {
+    const car = v.car;
+    if (!(car.fold > 0.6) && !v.flames) return;
+    if (!v.flames) {
+      if (!this.flameGeo) {
+        this.flameGeo = new THREE.ConeGeometry(0.2, 1, 14, 1, true).translate(0, 0.5, 0);
+        this.flameMats = [new THREE.MeshBasicMaterial({ color: 0x46c8ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }),
+          new THREE.MeshBasicMaterial({ color: 0xfff1c0, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })];
+      }
+      v.flames = car.wheels.map(() => {
+        const g = new THREE.Group(), o = new THREE.Mesh(this.flameGeo, this.flameMats[0]), i = new THREE.Mesh(this.flameGeo, this.flameMats[1]);
+        i.scale.set(0.45, 0.55, 0.45);
+        g.add(o, i); g.renderOrder = 3; v.group.add(g);
+        return g;
+      });
+    }
+    const on = car.fold > 0.6, Y = this._fy || (this._fy = new THREE.Vector3(0, 1, 0)), D = this._fd || (this._fd = new THREE.Vector3());
+    const hoverT = car.mass * 9.81 / car.wheels.length;
+    car.wheels.forEach((w, i) => {
+      const g = v.flames[i], J = w.jet, n = w.node;
+      const pw = car.remote ? 1 : J.T / hoverT;
+      g.visible = on && n.links > 0 && pw > 0.02;
+      if (!g.visible) return;
+      D.set(-J.d[0], -J.d[1], -J.d[2]);
+      g.quaternion.setFromUnitVectors(Y, D);
+      const len = (0.5 + 0.9 * Math.sqrt(pw)) * (0.85 + 0.3 * Math.random());
+      g.scale.set(0.8 + 0.4 * Math.min(1.5, pw), len, 0.8 + 0.4 * Math.min(1.5, pw));
+      g.position.set(n.x + D.x * 0.12, n.y + D.y * 0.12, n.z + D.z * 0.12);
+    });
+  }
+
   disposeCar(v) {
     this.scene.remove(v.group);
     for (const ch of v.chunks) ch.mesh.geometry.dispose();
@@ -487,10 +519,12 @@ export class Renderer {
         }
       }
     }
+    this.updateFlames(v);
     if (v.wheels) {
       const f = car.f, r = car.r, u = car.u;
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), spinQ = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0);
       const H = new THREE.Vector3(), U = new THREE.Vector3(u.x, u.y, u.z), A = new THREE.Vector3(), U2 = new THREE.Vector3();
+      const JX = new THREE.Vector3(), JY = new THREE.Vector3(), JZ = new THREE.Vector3(), q2 = new THREE.Quaternion();
       car.wheels.forEach((w, i) => {
         const mesh = v.wheels[i], n = w.node;
         const ang = n.links > 0 ? w.ang : 0;
@@ -500,6 +534,17 @@ export class Renderer {
         U2.crossVectors(H, A);
         m.makeBasis(A, U2, H);
         q.setFromRotationMatrix(m);
+        if (car.fold > 0 && w.jet) {
+          // hover: the wheel folds flat, hub face down, along its jet's own (maybe bent) axis
+          const d = w.jet.d;
+          JX.set(-d[0] * w.side, -d[1] * w.side, -d[2] * w.side);
+          JZ.set(f.x, f.y, f.z); JZ.addScaledVector(JX, -JZ.dot(JX)).normalize();
+          JY.crossVectors(JZ, JX);
+          m.makeBasis(JX, JY, JZ);
+          q2.setFromRotationMatrix(m);
+          const t = car.fold, e = t * t * (3 - 2 * t);
+          q.slerp(q2, e);
+        }
         spinQ.setFromAxisAngle(X, w.spin);
         mesh.quaternion.copy(q).multiply(spinQ);
         mesh.position.set(n.x, n.y, n.z);

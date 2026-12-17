@@ -18,6 +18,18 @@ export const FINE_COMPLIANCE = { value: 1.0 };
 // truss detail: 'std' (3x2x5 box) or 'fine' (5x3x9 box, ~3x the beams)
 export const DETAIL = { value: 'std' };
 
+// hover mode: the wheels fold flat and each one becomes a jet; a flight computer trims the four thrusts
+export const HOVER = {
+  climb: 9,        // m/s up / down on Q / E
+  vmax: 38,        // m/s cruise on W
+  tilt: 0.5,       // rad: most the flight computer leans the car to speed up / stop
+  yawRate: 2.0,    // rad/s on A / D
+  maxJet: 0.85,    // most thrust one jet gives, as a share of the car's weight
+  bendGain: 1.5,   // how strongly a crumpled corner tips its jet
+  knockGain: 4,    // rad of jet tip per m the wheel is knocked off its mounts
+  kp: 28, kd: 9,   // flight computer: how hard it rights the car / damps its rocking
+};
+
 export const TUNE = {
   engine: 13,      // m/s^2 at standstill
   vmax: 48,        // m/s top speed
@@ -53,6 +65,26 @@ function rotAbout(p, o, k, ang) {
   const x = [k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0]];
   return [0, 1, 2].map((i) => o[i] + v[i] * c + x[i] * s + k[i] * d * (1 - c));
 }
+// quaternions [x, y, z, w]
+function quatMul(a, b) {
+  return [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+}
+// column-major 3x3: columns are where local x, y, z go
+function quatToMat([x, y, z, w]) {
+  return [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w),
+    2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w),
+    2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)];
+}
+function quatFromBasis(X, Y, Z) {
+  const m00 = X[0], m11 = Y[1], m22 = Z[2], tr = m00 + m11 + m22;
+  let q;
+  if (tr > 0) { const s = Math.sqrt(tr + 1) * 2; q = [(Y[2] - Z[1]) / s, (Z[0] - X[2]) / s, (X[1] - Y[0]) / s, 0.25 * s]; }
+  else if (m00 > m11 && m00 > m22) { const s = Math.sqrt(1 + m00 - m11 - m22) * 2; q = [0.25 * s, (Y[0] + X[1]) / s, (Z[0] + X[2]) / s, (Y[2] - Z[1]) / s]; }
+  else if (m11 > m22) { const s = Math.sqrt(1 + m11 - m00 - m22) * 2; q = [(Y[0] + X[1]) / s, 0.25 * s, (Z[1] + Y[2]) / s, (Z[0] - X[2]) / s]; }
+  else { const s = Math.sqrt(1 + m22 - m00 - m11) * 2; q = [(Z[0] + X[2]) / s, (Z[1] + Y[2]) / s, 0.25 * s, (X[1] - Y[0]) / s]; }
+  const l = Math.hypot(...q); return q.map((v) => v / l);
+}
 const ldist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 export class Car {
@@ -67,7 +99,9 @@ export class Car {
     const nChassis = LAT.xs.length * LAT.ys.length * LAT.zs.length;
     // same total mass whatever the detail
     const chassisMass = 30 / nChassis, roofMass = 2.4 / LAT.roof.length;
-    this.ctrl = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0 };
+    this.ctrl = { throttle: 0, brake: 0, steer: 0, handbrake: 0, boost: 0, lift: 0 };
+    this.hover = false;     // hover mode on
+    this.fold = 0;          // 0 = wheels down, 1 = folded flat as jets
     this.fuel = 1;          // jet boost tank, 0..1
     this.boosting = false;
     this.steerAngle = 0;
@@ -126,7 +160,8 @@ export class Car {
         if (d <= reach * 0.9) body.addBeam(new Beam(n, m, { k: 1, yieldS: 0.25, plastic: 0.3, breakS: 0.8, damp: 0.06, internal: true }));
         if (d <= reach * 0.7) cluster.push(m);
       }
-      return { node: n, front, corner, cluster, spin: 0, side: Math.sign(lx), slip: 0, scale: 1, grip: 1, load0: 1, load: 1, rest: null, toe: 0, ang: 0 };
+      return { node: n, front, corner, cluster, spin: 0, side: Math.sign(lx), slip: 0, scale: 1, grip: 1, load0: 1, load: 1, rest: null, toe: 0, ang: 0,
+        jet: { d: [0, 1, 0], T: 0, lat: 0, q: [0, 0, 0, 1], rest3: null } };
     });
 
     // detachable panels: a small node set per part, bolted to the shell
@@ -162,6 +197,32 @@ export class Car {
       w.load0 = w.load = load * GRAVITY;
       // where the wheel and its mounts sit in the car's (right, forward) plane: bent mounts steer the wheel
       w.rest = w.cluster.map((m) => [-m.local[0], m.local[2]]);
+      // 3D rest layout of the corner about the center of its mounts (the wheel node is measured against them)
+      let cx = 0, cy = 0, cz = 0, k = 0;
+      w.cluster.forEach((m, i) => { if (!i) return; cx += m.local[0]; cy += m.local[1]; cz += m.local[2]; k++; });
+      k = k || 1;
+      w.jet.rest3 = w.cluster.map((m) => [m.local[0] - cx / k, m.local[1] - cy / k, m.local[2] - cz / k]);
+      w.jet.cmass = w.cluster.reduce((a, m) => a + m.mass, 0);
+    }
+    // moments of inertia about the center of mass (car axes: x left, y up, z forward), for the flight computer
+    {
+      let cx = 0, cy = 0, cz = 0;
+      for (const n of body.nodes) { cx += n.local[0] * n.mass; cy += n.local[1] * n.mass; cz += n.local[2] * n.mass; }
+      cx /= M; cy /= M; cz /= M;
+      let Ip = 0, Ir = 0, Iy = 0;
+      for (const n of body.nodes) {
+        const x = n.local[0] - cx, y = n.local[1] - cy, z = n.local[2] - cz;
+        Ip += n.mass * (y * y + z * z); Ir += n.mass * (x * x + y * y); Iy += n.mass * (x * x + z * z);
+      }
+      // each jet pushes its whole corner, so its lever is the corner's center of mass, not the wheel
+      let sz = 0, sx = 0;
+      for (const w of this.wheels) {
+        let lx = 0, lz = 0, m = 0;
+        for (const n of w.cluster) { lx += n.local[0] * n.mass; lz += n.local[2] * n.mass; m += n.mass; }
+        w.jet.lx = lx / m - cx; w.jet.lz = lz / m - cz;
+        sz += w.jet.lz ** 2; sx += w.jet.lx ** 2;
+      }
+      this.inertia = { pitch: Ip, roll: Ir, yaw: Iy, sz: Math.max(0.2, sz), sx: Math.max(0.2, sx) };
     }
 
     this.pos = { x, y, z }; this.vel = { x: 0, y: 0, z: 0 };
@@ -379,9 +440,15 @@ export class Car {
     }
     if (this.remote) {
       this.steerAngle = this.remote.steer;
+      this.fold = this.remote.fold || 0;
+      this.hover = this.fold > 0.5;
       for (const w of this.wheels) { w.spin += (this.speed * dt) / w.node.r; this.measureToe(w, dt); }
+      if (this.fold > 0) for (const w of this.wheels) this.measureJet(w, dt);
       return;
     }
+    this.fold = Math.max(0, Math.min(1, this.fold + (this.hover ? dt : -dt) / 0.6));
+    if (this.fold > 0 || this.hover) { this.hoverControl(dt); return; }
+    for (const w of this.wheels) { w.jet.T = 0; w.jet.lat = 0; }
     // full lock at speed = the angle that just reaches peak tire grip, so holding a key turns as hard as the tires allow
     let lock = this.steerLock();
     // countersteer: when the tail is out, let the wheels point along the slide
@@ -391,6 +458,151 @@ export class Car {
     const target = this.ctrl.steer * lock;
     this.steerAngle += (target - this.steerAngle) * Math.min(1, dt * 10);
     for (const w of this.wheels) { w.spin += (this.speed * dt) / w.node.r; this.measureToe(w, dt); }
+  }
+
+  // which way a corner's jet points: the best-fit rotation of the corner's mounts against their rest
+  // layout, tipped further by how far the wheel itself has been knocked off its mounts. Crash damage
+  // lives in the beams' rest lengths, so a bent corner keeps its jet bent.
+  measureJet(w, dt) {
+    const J = w.jet, cl = w.cluster, rest = J.rest3;
+    let cx = 0, cy = 0, cz = 0, k = 0, alive = 0;
+    for (let i = 1; i < cl.length; i++) { const n = cl[i]; cx += n.x; cy += n.y; cz += n.z; k++; if (n.links > 0) alive++; }
+    const U = this.u;
+    if (alive < 2 || cl[0].links <= 0) { J.d = [U.x, U.y, U.z]; return; }
+    cx /= k; cy /= k; cz /= k;
+    // A = sum (q - qc)(p - pc)^T over the mounts, columns a0 a1 a2
+    const A = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (let i = 1; i < cl.length; i++) {
+      const n = cl[i], wt = 1, p = rest[i];
+      const qx = (n.x - cx) * wt, qy = (n.y - cy) * wt, qz = (n.z - cz) * wt;
+      for (let c = 0; c < 3; c++) { A[c * 3] += qx * p[c]; A[c * 3 + 1] += qy * p[c]; A[c * 3 + 2] += qz * p[c]; }
+    }
+    // rotation from A (Mueller et al. 2016), warm started from last frame's
+    let q = J.q;
+    if (!J.init) {
+      // start from the car's frame: local x = left = -r, y = up = u, z = forward = f
+      const R = this.r, F = this.f;
+      q = quatFromBasis([-R.x, -R.y, -R.z], [U.x, U.y, U.z], [F.x, F.y, F.z]);
+      J.init = true;
+    }
+    for (let it = 0; it < 8; it++) {
+      const M = quatToMat(q);
+      let ox = 0, oy = 0, oz = 0, dot = 0;
+      for (let c = 0; c < 3; c++) {
+        const r0 = M[c * 3], r1 = M[c * 3 + 1], r2 = M[c * 3 + 2], a0 = A[c * 3], a1 = A[c * 3 + 1], a2 = A[c * 3 + 2];
+        ox += r1 * a2 - r2 * a1; oy += r2 * a0 - r0 * a2; oz += r0 * a1 - r1 * a0;
+        dot += r0 * a0 + r1 * a1 + r2 * a2;
+      }
+      const s = 1 / (Math.abs(dot) + 1e-9);
+      ox *= s; oy *= s; oz *= s;
+      const ang = Math.hypot(ox, oy, oz);
+      if (ang < 1e-7) break;
+      const h = ang / 2, sh = Math.sin(h) / ang;
+      q = quatMul([ox * sh, oy * sh, oz * sh, Math.cos(h)], q);
+      const l = Math.hypot(q[0], q[1], q[2], q[3]); q = q.map((v) => v / l);
+    }
+    if (!(q[3] === q[3])) { J.q = [0, 0, 0, 1]; J.init = false; J.d = [U.x, U.y, U.z]; return; }
+    J.q = q;
+    const M = quatToMat(q);
+    let dx = M[3], dy = M[4], dz = M[5]; // where the corner's "up" points now
+    // the wheel knocked off its mounts: where they say it should be vs where it is
+    {
+      const p = rest[0], n = cl[0];
+      const ex = n.x - (cx + M[0] * p[0] + M[3] * p[1] + M[6] * p[2]);
+      const ey = n.y - (cy + M[1] * p[0] + M[4] * p[1] + M[7] * p[2]);
+      const ez = n.z - (cz + M[2] * p[0] + M[5] * p[1] + M[8] * p[2]);
+      const along = ex * dx + ey * dy + ez * dz; // up/down is just the suspension
+      const px = ex - dx * along, py = ey - dy * along, pz = ez - dz * along, pm = Math.hypot(px, py, pz);
+      const tip = Math.max(0, pm - 0.03) * HOVER.knockGain;
+      if (tip > 0) {
+        const t = Math.tan(Math.min(1.1, tip)) / pm;
+        dx += px * t; dy += py * t; dz += pz * t;
+        const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
+      }
+    }
+    // tip relative to the car's up, past a little flex, amplified: a bent corner throws its jet off line
+    let ax = U.y * dz - U.z * dy, ay = U.z * dx - U.x * dz, az = U.x * dy - U.y * dx;
+    const sn = Math.hypot(ax, ay, az), cs = U.x * dx + U.y * dy + U.z * dz;
+    let ang = Math.atan2(sn, cs);
+    ang = Math.max(0, ang - 0.03) * HOVER.bendGain;
+    ang = Math.min(1.2, ang);
+    if (sn > 1e-6) {
+      ax /= sn; ay /= sn; az /= sn;
+      const c = Math.cos(ang), s2 = Math.sin(ang);
+      // rotate U about the axis by ang (axis is perpendicular to U)
+      dx = U.x * c + (ay * U.z - az * U.y) * s2;
+      dy = U.y * c + (az * U.x - ax * U.z) * s2;
+      dz = U.z * c + (ax * U.y - ay * U.x) * s2;
+    } else { dx = U.x; dy = U.y; dz = U.z; }
+    // smooth out the truss jiggle
+    const d = J.d, kk = Math.min(1, dt / 0.06);
+    d[0] += (dx - d[0]) * kk; d[1] += (dy - d[1]) * kk; d[2] += (dz - d[2]) * kk;
+    const l = Math.hypot(d[0], d[1], d[2]) || 1; d[0] /= l; d[1] /= l; d[2] /= l;
+  }
+
+  // the flight computer: holds a climb rate (Q / E), leans the car to reach the speed asked for (W / S),
+  // keeps it from sliding sideways and turns it by vectoring the jets (A / D). It only sets how hard each
+  // of the four jets pushes; the jets push the corners and the truss carries the rest of the car along.
+  hoverControl(dt) {
+    for (const w of this.wheels) { this.measureJet(w, dt); w.spin += dt * (6 + 40 * this.fold); }
+    const g = GRAVITY, M = this.mass, I = this.inertia, c = this.ctrl;
+    const F = this.f, R = this.r, U = this.u, V = this.vel;
+    if (this.fold < 0.999 || !this.hover) {
+      // folding / unfolding: jets idle, no thrust
+      for (const w of this.wheels) { w.jet.T = this.hover ? 0.25 * M * g / 4 * this.fold : 0; w.jet.lat = 0; }
+      this._pf = null;
+      this.steerAngle *= 0.9;
+      return;
+    }
+    // angular velocity of the cabin frame, like a gyro bolted to it (the truss flexes, so the frame is what we steer)
+    let wx = 0, wy = 0, wz = 0;
+    const pf = this._pf;
+    if (pf) {
+      const cr = (a, b) => { wx += a.y * b.z - a.z * b.y; wy += a.z * b.x - a.x * b.z; wz += a.x * b.y - a.y * b.x; };
+      cr(pf.f, F); cr(pf.u, U); cr(pf.r, R);
+      wx /= 2 * dt; wy /= 2 * dt; wz /= 2 * dt;
+    }
+    this._pf = { f: { ...F }, u: { ...U }, r: { ...R } };
+    const W = this._w || (this._w = { x: 0, y: 0, z: 0 }), kw = Math.min(1, dt / 0.03);
+    W.x += (wx - W.x) * kw; W.y += (wy - W.y) * kw; W.z += (wz - W.z) * kw;
+    const wr = W.x * R.x + W.y * R.y + W.z * R.z, wf = W.x * F.x + W.y * F.y + W.z * F.z, wu = W.x * U.x + W.y * U.y + W.z * U.z;
+
+    // where to lean: desired horizontal acceleration along the heading and across it
+    let fhx = F.x, fhz = F.z; const fl = Math.hypot(fhx, fhz) || 1; fhx /= fl; fhz /= fl;
+    const rhx = -fhz, rhz = fhx; // car right, flat (f x up)
+    const vF = V.x * fhx + V.z * fhz, vR = V.x * rhx + V.z * rhz;
+    const want = (c.throttle - c.brake) * HOVER.vmax;
+    const aF = Math.max(-8, Math.min(8, (want - vF) * 0.9));
+    const aR = Math.max(-6, Math.min(6, -vR * 1.2));
+    let ax = aF * fhx + aR * rhx, az = aF * fhz + aR * rhz;
+    const amax = g * Math.tan(HOVER.tilt), al = Math.hypot(ax, az);
+    if (al > amax) { ax *= amax / al; az *= amax / al; }
+    let udx = ax, udy = g, udz = az; const ul = Math.hypot(udx, udy, udz); udx /= ul; udy /= ul; udz /= ul;
+    // attitude error (axis * angle)
+    let ex = U.y * udz - U.z * udy, ey = U.z * udx - U.x * udz, ez = U.x * udy - U.y * udx;
+    const sn = Math.hypot(ex, ey, ez), cs = U.x * udx + U.y * udy + U.z * udz, ang = Math.atan2(sn, cs);
+    if (sn > 1e-6) { ex *= ang / sn; ey *= ang / sn; ez *= ang / sn; } else if (cs < 0) { ex = F.x * Math.PI; ey = F.y * Math.PI; ez = F.z * Math.PI; }
+    const kp = HOVER.kp, kd = HOVER.kd;
+    const aP = kp * (ex * R.x + ey * R.y + ez * R.z) - kd * wr; // about r: nose
+    const aRo = kp * (ex * F.x + ey * F.y + ez * F.z) - kd * wf; // about f: roll
+    const aY = (c.steer * HOVER.yawRate - wu) * 5;              // about u: turn
+    // climb
+    const vUp = V.y, wantUp = c.lift * HOVER.climb;
+    const aV = Math.max(-0.8 * g, Math.min(1.4 * g, (wantUp - vUp) * 3));
+    let dUp = 0; for (const w of this.wheels) dUp += w.jet.d[1]; dUp /= this.wheels.length;
+    const T = dUp > 0.3 ? (M * (g + aV)) / Math.max(0.45, dUp) : 0.35 * M * g;
+    const base = T / this.wheels.length;
+    // share the torques out by each jet's lever (least effort): pitch by how far forward it sits,
+    // roll by how far left, turning by pushing front and back corners opposite ways
+    const kp_ = (I.pitch * aP) / I.sz, kr_ = (I.roll * aRo) / I.sx, ky_ = (I.yaw * aY) / I.sz;
+    const maxT = HOVER.maxJet * M * g;
+    for (const w of this.wheels) {
+      const J = w.jet;
+      const t = base + kp_ * J.lz + kr_ * J.lx;
+      J.T = Math.max(0, Math.min(maxT, t));
+      J.lat = Math.max(-0.4 * maxT, Math.min(0.4 * maxT, ky_ * J.lz)); // + = push the corner left
+    }
+    this.steerAngle *= 0.9;
   }
 
   // full lock at the current speed (radians)
@@ -450,6 +662,18 @@ export class Car {
       const vf = this.vel.x * F.x + this.vel.y * F.y + this.vel.z * F.z;
       const d = TUNE.boost * Math.max(0, 1 - Math.max(0, vf) / TUNE.boostVmax) * h * h;
       for (const n of this.body.nodes) { n.x += F.x * d; n.y += F.y * d; n.z += F.z * d; }
+    }
+    if (this.fold > 0) {
+      // each jet pushes its corner (the wheel and the nodes it is bolted to) along the jet's own axis
+      const RR = this.r;
+      for (const w of this.wheels) {
+        const J = w.jet;
+        if ((J.T <= 0 && J.lat === 0) || w.node.links <= 0) continue;
+        const k = (h * h) / J.cmass;
+        const fx = J.d[0] * J.T - RR.x * J.lat, fy = J.d[1] * J.T - RR.y * J.lat, fz = J.d[2] * J.T - RR.z * J.lat;
+        for (const n of w.cluster) { if (n.links <= 0) continue; n.x += fx * k; n.y += fy * k; n.z += fz * k; }
+      }
+      if (this.fold > 0.5) return; // folded wheels give no traction
     }
     if (this.u.y < 0.25) return; // on its side / roof: no traction
     for (const w of this.wheels) {

@@ -8,7 +8,7 @@ import { MODELS } from './models.js';
 
 const APP_ID = 'techbrology.github.io/wirecrash';
 // bump when cars or scenarios change in a way that breaks play between old and new copies of the game
-export const NET_VERSION = 5;
+export const NET_VERSION = 6;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const newRoomCode = () => Array.from({ length: 6 }, () => CODE_CHARS[(Math.random() * CODE_CHARS.length) | 0]).join('');
 export const cleanCode = (s) => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -87,8 +87,8 @@ function localTransport(code) {
 }
 
 // ---------------- car snapshots ----------------
-// [u8 ver][u8 idx][u16 gen][u32 uid][f64 time][f32 x y z][f32 steer][u16 nodes][u16 beams][f32 integrity] int16 xyz... bitset(broken)
-const HEADER = 40;
+// [u8 ver][u8 idx][u16 gen][u32 uid][f64 time][f32 x y z][f32 steer][u16 nodes][u16 beams][f32 integrity][f32 hover fold] int16 xyz... bitset(broken)
+const HEADER = 44;
 function encodeCar(car, idx, gen, t) {
   const nodes = car.allNodes, beams = car.allBeams, nn = nodes.length, nb = beams.length;
   const buf = new ArrayBuffer(HEADER + nn * 6 + Math.ceil(nb / 8));
@@ -100,6 +100,7 @@ function encodeCar(car, idx, gen, t) {
   dv.setFloat32(28, car.steerAngle, true);
   dv.setUint16(32, nn, true); dv.setUint16(34, nb, true);
   dv.setFloat32(36, car.integrity(), true);
+  dv.setFloat32(40, car.fold || 0, true);
   const q = new Int16Array(buf, HEADER, nn * 3);
   const cl = (v) => (v > 32767 ? 32767 : v < -32767 ? -32767 : v);
   for (let i = 0; i < nn; i++) {
@@ -121,7 +122,7 @@ function decodeCar(buf) {
   for (let i = 0; i < nn; i++) { pos[i * 3] = ax + q[i * 3] * Q; pos[i * 3 + 1] = ay + q[i * 3 + 1] * Q; pos[i * 3 + 2] = az + q[i * 3 + 2] * Q; }
   return {
     idx: dv.getUint8(1), gen: dv.getUint16(2, true), uid: dv.getUint32(4, true), t: dv.getFloat64(8, true),
-    steer: dv.getFloat32(28, true), integ: dv.getFloat32(36, true), nn, nb, pos, bits: new Uint8Array(buf.slice(HEADER + nn * 6)),
+    steer: dv.getFloat32(28, true), integ: dv.getFloat32(36, true), fold: dv.getFloat32(40, true), nn, nb, pos, bits: new Uint8Array(buf.slice(HEADER + nn * 6)),
   };
 }
 
@@ -130,7 +131,7 @@ class Remote {
   constructor(car, peerId, meta) {
     this.car = car; this.peerId = peerId; this.meta = meta;
     this.snaps = [];      // received snapshots, oldest first
-    this.steer = 0; this.integ = 1;
+    this.steer = 0; this.integ = 1; this.fold = 0;
     this.interval = 1 / SEND_HZ_PLAYER;
     this.P0 = new Float32Array(car.allNodes.length * 3);
     this.V = new Float32Array(car.allNodes.length * 3);
@@ -155,6 +156,7 @@ class Remote {
     if (this.snaps.length > 16) this.snaps.shift();
     this.lastHeard = performance.now();
     this.integ = s.integ;
+    this.fold = s.fold;
     this.applyBroken(s.bits);
   }
 

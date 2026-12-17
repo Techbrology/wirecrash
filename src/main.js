@@ -47,6 +47,7 @@ function load(i) {
   S.goal = res.goal;
   S.race = res.race || null;
   S.cars = world.bodies.filter((b) => b.car).map((b) => b.car);
+  S.player.hover = !!S.hover;
   S.spawn = { x: S.player.pos.x, z: S.player.pos.z, yaw: Math.atan2(S.player.f.x, S.player.f.z) };
   if (net) {
     S.player.name = net.name;
@@ -99,7 +100,7 @@ const keys = new Set();
 const KEYMAP = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'hand',
-  ShiftLeft: 'boost', ShiftRight: 'boost',
+  ShiftLeft: 'boost', ShiftRight: 'boost', KeyQ: 'lift', KeyE: 'sink',
 };
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
@@ -109,6 +110,7 @@ addEventListener('keydown', (e) => {
   if (k) { keys.add(k); e.preventDefault(); return; }
   switch (e.code) {
     case 'KeyR': resetKey(); break;
+    case 'KeyX': toggleHover(); break;
     case 'Enter': recover(); break;
     case 'KeyT': if (online()) flashHint('No slow-mo online'); else S.slowmo = !S.slowmo; break;
     case 'KeyC': S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); break;
@@ -172,7 +174,16 @@ const analog = { steer: null, throttle: 0, brake: 0, boost: false, hand: false }
   pad.addEventListener('lostpointercapture', end);
 }
 document.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => doAct(b.dataset.act)));
+// hover mode: the wheels fold flat into four jets (X, the HOVER button, or a stick click on a controller)
+function toggleHover() {
+  S.hover = !S.hover;
+  S.player.hover = S.hover;
+  document.body.classList.toggle('hover', S.hover);
+  document.querySelector('[data-act=hover]')?.classList.toggle('on', S.hover);
+  flashHint(S.hover ? (S.mode === 'mobile' ? 'Hover on: UP / DOWN to climb, GAS to fly' : 'Hover on: Q up · E down · W/S fly · A/D turn') : 'Hover off: wheels down');
+}
 function doAct(a) {
+  if (a === 'hover') toggleHover();
   if (a === 'reset') resetKey();
   if (a === 'slow') { if (online()) flashHint('No slow-mo online'); else S.slowmo = !S.slowmo; }
   if (a === 'recover') recover();
@@ -190,21 +201,23 @@ function pollPad(dt) {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   let gp = null;
   for (const g of pads) if (g && g.connected) { gp = g; break; }
-  if (!gp) { if (padSeen) { padSeen = false; analog.throttle = analog.brake = 0; analog.boost = analog.hand = false; if (analog.src === 'pad') analog.steer = null; } return; }
+  if (!gp) { if (padSeen) { padSeen = false; analog.throttle = analog.brake = analog.ly = 0; analog.boost = analog.hand = false; if (analog.src === 'pad') analog.steer = null; } return; }
   if (!padSeen) { padSeen = true; flashHint('Controller connected'); }
   const B = (i) => gp.buttons[i] || { pressed: false, value: 0 };
   const val = (i) => Math.max(B(i).value || 0, B(i).pressed ? 1 : 0);
   const dz = (v, d = 0.15) => (Math.abs(v) < d ? 0 : Math.sign(v) * (Math.abs(v) - d) / (1 - d));
   const press = (i) => { const p = B(i).pressed, was = padPrev[i]; padPrev[i] = p; return p && !was; };
-  const lx = dz(gp.axes[0] || 0), rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
+  const lx = dz(gp.axes[0] || 0), ly = dz(gp.axes[1] || 0), rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
   const any = gp.buttons.some((b) => b.pressed) || Math.abs(lx) > 0;
   if (!S.started) { if (any) { gp.buttons.forEach((b, i) => (padPrev[i] = b.pressed)); start('pc'); } return; }
   if (lx !== 0 || analog.src === 'pad') { analog.steer = lx !== 0 ? -Math.sign(lx) * Math.pow(Math.abs(lx), 1.3) : null; analog.src = lx !== 0 ? 'pad' : null; }
+  analog.ly = ly;
   analog.throttle = val(7);
   analog.brake = val(6);
   analog.boost = B(0).pressed;
   analog.hand = B(1).pressed || B(2).pressed;
   if (rx || ry) { S.orbit -= rx * dt * 2.5; S.pitch = Math.max(0.05, Math.min(1.35, S.pitch + ry * dt * 1.5)); }
+  if (press(10) | press(11)) doAct('hover');
   if (press(3)) doAct('cam');
   if (press(4)) doAct('recover');
   if (press(5)) doAct('slow');
@@ -273,8 +286,15 @@ function tick(dt, realDt = dt) {
   c.steer = ks || analog.steer == null ? ks : analog.steer;
   c.handbrake = keys.has('hand') || analog.hand ? 1 : 0;
   c.boost = keys.has('boost') || analog.boost ? 1 : 0;
-  if (!S.started) { c.throttle = 0; c.boost = 0; }
-  if (S.race && !S.race.running) { c.throttle = 0; c.brake = 0; c.handbrake = 1; c.boost = 0; }
+  c.lift = (keys.has('lift') ? 1 : 0) - (keys.has('sink') ? 1 : 0);
+  if (p.hover && padSeen) {
+    // controller in hover: triggers climb / sink, left stick flies
+    if (!c.lift) c.lift = analog.throttle - analog.brake;
+    c.throttle = Math.max(keys.has('up') ? 1 : 0, Math.max(0, -(analog.ly || 0)));
+    c.brake = Math.max(keys.has('down') ? 1 : 0, Math.max(0, analog.ly || 0));
+  }
+  if (!S.started) { c.throttle = 0; c.boost = 0; c.lift = 0; }
+  if (S.race && !S.race.running) { c.throttle = 0; c.brake = 0; c.handbrake = 1; c.boost = 0; c.lift = 0; }
 
   for (const ai of S.ais) ai.update(dt);
   for (const car of S.cars) car.updateSteering(dt);
@@ -373,6 +393,22 @@ function emitFx(dt) {
       const P = S.particles;
       for (let i = 0; i < 2 && P.length < 600; i++) P.push({ x: n.x - n.nx * n.r, y: n.y - n.ny * n.r + 0.03, z: n.z - n.nz * n.r,
         vx: vx * 0.7 + rnd(3), vy: Math.random() * 2.5, vz: vz * 0.7 + rnd(3), life: 0.15 + Math.random() * 0.3 });
+    }
+    // hover jets: a flame out of each folded wheel, along its own axis; dust where it hits the ground
+    if (car.fold > 0.6) {
+      const P = S.particles;
+      for (const w of car.wheels) {
+        const J = w.jet, n = w.node;
+        if (!J || J.T <= 0 || n.links <= 0) continue;
+        const pw = J.T / (car.mass * 9.81 * 0.25); // 1 = hovering
+        const cnt = Math.min(4, pw * 1.6 * dt * 60);
+        for (let i = 0; i < cnt && P.length < 600; i++) {
+          const sp = 8 + Math.random() * 8 * pw;
+          P.push({ x: n.x - J.d[0] * 0.25 + rnd(0.12), y: n.y - J.d[1] * 0.25, z: n.z - J.d[2] * 0.25 + rnd(0.12),
+            vx: car.vel.x - J.d[0] * sp + rnd(1.2), vy: car.vel.y - J.d[1] * sp + rnd(1.2), vz: car.vel.z - J.d[2] * sp + rnd(1.2), life: 0.05 + Math.random() * 0.08 });
+        }
+        if (n.y < 4 && J.d[1] > 0.5 && Math.random() < 0.25 * pw * dt * 60 * (1 - n.y / 4)) puff({ x: n.x, y: 0.1, z: n.z, vx: rnd(4), vz: rnd(4) }, 'dust', 1, 1.2);
+      }
     }
     // jet boost: a flame jet out of the back
     if (car.boosting) {
@@ -567,6 +603,8 @@ function updateHUD(realDt) {
   $('fuelbar').style.width = (p.fuel * 100).toFixed(1) + '%';
   $('fuelbar').classList.toggle('on', p.boosting);
   $('fuelval').textContent = Math.round(p.fuel * 100) + '%';
+  $('hovertag').classList.toggle('show', p.fold > 0);
+  if (p.fold > 0) $('hovertag').textContent = p.fold < 1 ? (p.hover ? 'FOLDING WHEELS…' : 'WHEELS DOWN…') : `HOVER · ${p.vel.y >= 0 ? '▲' : '▼'} ${Math.abs(p.vel.y).toFixed(1)} M/S`;
   const ts = timeScale();
   $('slowmo').classList.toggle('show', ts < 1);
   $('slowmo').textContent = S.slowmo ? 'SLOW-MO' : 'IMPACT CAM';
@@ -603,7 +641,7 @@ function frame(now) {
   updateHUD(real);
   updateLabels();
   const p = S.player;
-  sound.engine(p.speed, p.boosting ? 1 : p.ctrl.throttle, timeScale());
+  sound.engine(p.fold > 0.6 ? Math.max(p.speedAbs, 14) : p.speed, p.boosting ? 1 : p.fold > 0.6 ? 0.5 + 0.5 * Math.abs(p.ctrl.lift || 0) : p.ctrl.throttle, timeScale());
   requestAnimationFrame(frame);
 }
 

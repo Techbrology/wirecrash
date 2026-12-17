@@ -78,6 +78,8 @@
   #help b { color: var(--ink); font-weight: 600; }
   #help span { max-width: 250px; }
   #help.hide { display: none; }
+  #hovertag { display: none; color: #7df9ff; font-size: 11px; letter-spacing: 0.2em; margin: -2px 0 6px; text-shadow: 0 0 10px rgba(56, 246, 255, 0.6); }
+  #hovertag.show { display: block; }
 
   #toast { top: 30%; left: 50%; transform: translate(-50%, -50%) scale(0.9); text-align: center; opacity: 0; transition: opacity 0.25s, transform 0.25s; }
   #toast.show { animation: toast 2.6s ease-out forwards; }
@@ -144,6 +146,9 @@
   .tb.jet { width: 96px; height: 60px; color: #ffb13d; }
   .tb.jet.on { color: #ffd23a; border-color: #ff8a1f; box-shadow: 0 0 18px rgba(255, 138, 31, 0.5) inset; }
   .tb.hand { width: 80px; height: 52px; }
+  .tb.lift { display: none; width: 80px; height: 52px; }
+  body.hover .tb.lift { display: flex; }
+  body.hover .tb.hand { display: none; }
   #steerpad { position: fixed; left: 14px; bottom: 18px; width: 260px; height: 120px; border-radius: 60px; border: 1px solid var(--line); background: var(--panel);
     pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
   #steerpad::before { content: '◀  STEER  ▶'; position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: var(--dim); font-size: 11px; letter-spacing: 0.25em; }
@@ -180,6 +185,7 @@
 
 <div id="dash" class="hud">
   <div id="speedrow"><div id="speed">0</div><small>KM/H</small></div>
+  <div id="hovertag">HOVER</div>
   <div class="label"><span>INTEGRITY</span><span id="intval">100%</span></div>
   <div id="inttrack"><div id="intbar"></div></div>
   <div class="label"><span id="jetlbl">JET (SHIFT)</span><span id="fuelval">100%</span></div>
@@ -224,6 +230,8 @@
   <b>W A S D</b><span>drive</span>
   <b>SPACE</b><span>handbrake</span>
   <b>SHIFT</b><span>jet boost</span>
+  <b>X</b><span>hover mode (wheels fold into jets)</span>
+  <b>Q / E</b><span>hover: up / down</span>
   <b>R</b><span>reset</span>
   <b>1 – 9, 0</b><span>scenario</span>
   <b>ENTER</b><span>back on your wheels</span>
@@ -238,7 +246,7 @@
   <b>M</b><span>mute</span>
   <b>O</b><span>play online</span>
   <b>H</b><span>hide help</span>
-  <b class="pad">PAD</b><span>RT gas · LT brake · stick steer · A jet · B/X handbrake · Y camera · LB flip · Back reset · D-pad scenario / car / view · right stick orbit</span>
+  <b class="pad">PAD</b><span>RT gas · LT brake · stick steer · A jet · B/X handbrake · stick click hover (then RT up · LT down · stick fly) · Y camera · LB flip · Back reset · D-pad scenario / car / view · right stick orbit</span>
 </div>
 
 <div id="touch">
@@ -247,7 +255,10 @@
   <button class="tb pedal brk" data-k="down" style="right:124px;bottom:18px">BRAKE</button>
   <button class="tb pedal jet" data-k="boost" style="right:16px;bottom:144px">JET</button>
   <button class="tb pedal hand" data-k="hand" style="right:124px;bottom:122px">HAND</button>
+  <button class="tb pedal lift" data-k="lift" style="right:124px;bottom:182px">UP</button>
+  <button class="tb pedal lift" data-k="sink" style="right:124px;bottom:122px">DOWN</button>
   <div class="menu">
+    <button class="tb" data-act="hover">HOVER</button>
     <button class="tb" data-act="recover">FLIP</button>
     <button class="tb" data-act="reset">RESET</button>
     <button class="tb" data-act="cam">CAM</button>
