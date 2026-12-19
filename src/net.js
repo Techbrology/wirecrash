@@ -52,6 +52,74 @@ async function trysteroTransport(code, onError) {
   };
 }
 
+// The relay server (server/relay.mjs, run on a PC): every player connects to it and it passes messages
+// around the room, so it works on any network. Set RELAY_URL to its wss:// address; ?relay=wss://... in
+// the page address overrides it (and ?relay=off turns it off). If it can't be reached, the game falls back
+// to direct connections.
+export const RELAY_URL = '';
+// read once at load: joining a room rewrites the page address
+const RELAY_PARAM = new URLSearchParams(globalThis.location?.search || '').get('relay');
+export function relayUrl() {
+  if (RELAY_PARAM === 'off') return '';
+  return RELAY_PARAM || RELAY_URL;
+}
+
+function relayTransport(url, code, timeout = 4000) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+    const handlers = new Map(), joinFns = [], leaveFns = [], pending = [];
+    let selfId = null, done = false;
+    const fail = (e) => { if (done) return; done = true; try { ws.close(); } catch {} reject(e); };
+    const timer = setTimeout(() => fail(new Error('relay timeout')), timeout);
+    const emit = (name, data, from) => { for (const f of handlers.get(name) || []) f(data, from); };
+    const enc = new TextEncoder(), dec = new TextDecoder();
+    ws.onerror = () => fail(new Error('relay unreachable'));
+    ws.onclose = () => { if (!done) fail(new Error('relay closed')); else for (const f of leaveFns) for (const id of [...peers]) { peers.delete(id); f(id); } };
+    const peers = new Set();
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'join', room: code, v: NET_VERSION }));
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') {
+        const b = new Uint8Array(ev.data), n = b[0];
+        let h; try { h = JSON.parse(dec.decode(b.subarray(1, 1 + n))); } catch { return; }
+        emit(h.name, ev.data.slice(1 + n), h.from);
+        return;
+      }
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.type === 'welcome') {
+        selfId = m.id; done = true; clearTimeout(timer);
+        resolve(api);
+        // players already in the room: announce them once the game has hooked onJoin
+        setTimeout(() => { for (const id of m.peers) { peers.add(id); for (const f of joinFns) f(id); } }, 0);
+      } else if (m.type === 'full') fail(new Error('room full'));
+      else if (m.type === 'join') { peers.add(m.id); for (const f of joinFns) f(m.id); }
+      else if (m.type === 'leave') { peers.delete(m.id); for (const f of leaveFns) f(m.id); }
+      else if (m.type === 'act') emit(m.name, m.data, m.from);
+    };
+    const api = {
+      get selfId() { return selfId; },
+      relay: true,
+      action(name) {
+        return {
+          send: (data, target) => {
+            if (ws.readyState !== 1) return;
+            if (data instanceof ArrayBuffer) {
+              const h = enc.encode(JSON.stringify({ name, to: target || null }));
+              const out = new Uint8Array(1 + h.length + data.byteLength);
+              out[0] = h.length; out.set(h, 1); out.set(new Uint8Array(data), 1 + h.length);
+              ws.send(out);
+            } else ws.send(JSON.stringify({ type: 'act', name, to: target || null, data }));
+          },
+          on: (fn) => { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name).push(fn); },
+        };
+      },
+      onJoin: (fn) => joinFns.push(fn),
+      onLeave: (fn) => leaveFns.push(fn),
+      leave: () => { done = true; try { ws.close(); } catch {} },
+    };
+  });
+}
+
 // same-browser test transport (?net=local): tabs talk over a BroadcastChannel
 function localTransport(code) {
   const selfId = 'L' + Math.random().toString(36).slice(2, 10);
@@ -274,7 +342,15 @@ export class Net {
       throw new Error('online play needs the secure https:// address of this page. Open it with https:// and try again.');
     }
     this.hooks.status(local ? 'Connecting (local test)…' : 'Looking for players…');
-    this.t = local ? localTransport(code) : await trysteroTransport(code, (e) => this.onNetError(e));
+    if (local) this.t = localTransport(code);
+    else {
+      const url = relayUrl();
+      if (url) {
+        try { this.t = await relayTransport(url, code); this.hooks.status('Connected through the relay server. Waiting for players…'); }
+        catch (e) { console.warn('relay server not reachable, using direct connections:', e.message); }
+      }
+      if (!this.t) this.t = await trysteroTransport(code, (e) => this.onNetError(e));
+    }
     this.selfId = this.t.selfId;
     this.peers.set(this.selfId, { name, rank: this.rank, joined: this.joined, self: true });
     const a = (n) => this.t.action(n);

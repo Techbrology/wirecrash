@@ -1,0 +1,8 @@
+{
+  "name": "wirecrash-relay",
+  "private": true,
+  "type": "module",
+  "description": "Relay server for WIRECRASH online play",
+  "scripts": { "start": "node relay.mjs" },
+  "dependencies": { "ws": "^8.18.0" }
+}
