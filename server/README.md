@@ -16,8 +16,16 @@ It runs no game logic, so it's light: a few players use a few hundred KB/s.
 3. Put that address in `RELAY_URL` in `src/net.js` as `wss://...` (or test it first by opening the game with
    `?relay=wss://your-address`).
 
-A quick tunnel's address changes every time it starts. For a fixed one, make a named tunnel on a domain
-in your Cloudflare account and put the tunnel's name in `tunnel.txt` next to the script.
+A quick tunnel's address changes every time it starts. For a fixed one (the domain's DNS must be on Cloudflare):
+
+```
+cloudflared tunnel login
+cloudflared tunnel create wirecrash
+cloudflared tunnel route dns wirecrash play.techbrology.com
+```
+
+then put `wirecrash` in `tunnel.txt` next to the script. From then on `start-server.bat` always comes up on
+`wss://play.techbrology.com`.
 
 If the relay can't be reached, the game falls back to direct connections, so leaving `RELAY_URL` set while
 the PC is off is fine.
