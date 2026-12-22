@@ -129,13 +129,73 @@ function roadMesh(road) {
   const x = c.getContext('2d');
   for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { x.fillStyle = (i + j) % 2 ? '#111' : '#f4f4f4'; x.fillRect(i, j, 1, 1); }
   const t = new THREE.CanvasTexture(c); t.magFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;
-  const line = new THREE.Mesh(new THREE.PlaneGeometry(width, 2), new THREE.MeshStandardMaterial({ map: t, roughness: 0.8 }));
-  line.rotation.x = -Math.PI / 2;
-  line.rotation.z = Math.atan2(p.tx, p.tz) + Math.PI / 2;
-  line.position.set(p.x, 0.025, p.z);
+  // Build the quad straight from the path frame: the full width runs along the
+  // road normal (so the line spans the road) and 2 m runs along the tangent.
+  // No object rotation involved, so it cannot end up lying lengthwise.
+  const halfW = width / 2, halfL = 1;
+  const at = (a, b) => [
+    p.x + p.nx * a * halfW + p.tx * b * halfL,
+    0.045,
+    p.z + p.nz * a * halfW + p.tz * b * halfL,
+  ];
+  const lineGeo = new THREE.BufferGeometry();
+  lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(
+    [...at(-1, -1), ...at(1, -1), ...at(1, 1), ...at(-1, 1)], 3));
+  lineGeo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  lineGeo.setIndex([0, 1, 2, 0, 2, 3]);
+  lineGeo.computeVertexNormals();
+  // make sure the quad faces up whichever way the road normal points
+  if (lineGeo.attributes.normal.array[1] < 0) {
+    lineGeo.setIndex([0, 2, 1, 0, 3, 2]);
+    lineGeo.computeVertexNormals();
+  }
+  const line = new THREE.Mesh(lineGeo, new THREE.MeshStandardMaterial({
+    map: t, roughness: 0.8,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  }));
   line.receiveShadow = true;
   g.add(line);
   return g;
+}
+
+// Circuit barriers: one continuous mitered strip per side instead of a row of
+// boxes. Neighbouring sections share their edge vertices and only the colour
+// changes at a joint, so no two faces are ever coplanar and nothing z-fights.
+function wallGeometry(wall) {
+  const { pts, kinds } = wall;
+  const half = wall.half ?? 0.35, H = wall.height ?? 1;
+  const n = pts.length;
+  const L = [], R = [];
+  const norm = (u, v) => {
+    const dx = v[0] - u[0], dz = v[1] - u[1], l = Math.hypot(dx, dz) || 1;
+    return [dz / l, -dx / l];
+  };
+  for (let k = 0; k < n; k++) {
+    const b = pts[k];
+    const n1 = norm(pts[(k - 1 + n) % n], b), n2 = norm(b, pts[(k + 1) % n]);
+    const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+    // mitre along the bisector, lengthened by 1/cos(half the bend) so both
+    // faces stay `half` from the centre line right through the corner
+    const s = half / (d > 0.2 ? d : 1);
+    let mx = (n1[0] + n2[0]) * s, mz = (n1[1] + n2[1]) * s;
+    const ml = Math.hypot(mx, mz), lim = half * 3;   // no spikes on a hairpin
+    if (ml > lim) { mx *= lim / ml; mz *= lim / ml; }
+    L.push([b[0] + mx, b[1] + mz]);
+    R.push([b[0] - mx, b[1] - mz]);
+  }
+  const out = { barrierA: [], barrierB: [] };
+  const tri = (arr, a, b, c) => arr.push(...a, ...b, ...c);
+  for (let k = 0; k < n; k++) {
+    const j = (k + 1) % n, arr = out[kinds[k]];
+    const l0 = [L[k][0], 0, L[k][1]], l1 = [L[j][0], 0, L[j][1]];
+    const lt0 = [l0[0], H, l0[2]], lt1 = [l1[0], H, l1[2]];
+    const r0 = [R[k][0], 0, R[k][1]], r1 = [R[j][0], 0, R[j][1]];
+    const rt0 = [r0[0], H, r0[2]], rt1 = [r1[0], H, r1[2]];
+    tri(arr, l0, lt0, lt1); tri(arr, l0, lt1, l1);     // outer face
+    tri(arr, r0, rt1, rt0); tri(arr, r0, r1, rt1);     // inner face
+    tri(arr, lt0, rt1, lt1); tri(arr, lt0, rt0, rt1);  // top
+  }
+  return out;
 }
 
 function asphaltTexture() {
@@ -159,8 +219,8 @@ function initRoadMats() {
 }
 
 const STATIC_MAT = {
-  barrierA: new THREE.MeshStandardMaterial({ color: '#e9e9e4', roughness: 0.7 }),
-  barrierB: new THREE.MeshStandardMaterial({ color: '#d0302a', roughness: 0.7 }),
+  barrierA: new THREE.MeshStandardMaterial({ color: '#e9e9e4', roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
+  barrierB: new THREE.MeshStandardMaterial({ color: '#d0302a', roughness: 0.7, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }),
   block: new THREE.MeshStandardMaterial({ color: '#a7abb1', roughness: 0.9 }),
   ramp: new THREE.MeshStandardMaterial({ color: '#d49a2a', roughness: 0.7 }),
   pillar: new THREE.MeshStandardMaterial({ color: '#d8d8d2', roughness: 0.8 }),
@@ -181,7 +241,7 @@ export class Renderer {
     const scene = (this.scene = new THREE.Scene());
     scene.background = skyTexture();
     scene.fog = new THREE.Fog('#c9c0b6', 140, 650);
-    this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 2000);
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.5, 1000);
     this.cam = { x: 0, y: 5, z: -10, tx: 0, ty: 0, tz: 0 };
     this.shake = 0;
     this.view = 'model';
@@ -290,9 +350,13 @@ export class Renderer {
     this.carViews.clear();
     const grp = (this.worldGroup = new THREE.Group());
     const edgeMat = new THREE.LineBasicMaterial({ color: '#2b2f36', transparent: true, opacity: 0.5 });
+    // the circuit draws its barriers as continuous walls (see path.walls), so
+    // the overlapping collision boxes of that kind are skipped here
+    const walls = world.road && world.road.walls;
     // merge every collider of a kind into one mesh (a race track has hundreds of barrier pieces)
     const byKind = new Map(), edges = [], stripes = [];
     for (const cv of world.convexes) {
+      if (walls && cv.kind.startsWith('barrier')) continue;
       const g = convexGeometry(cv);
       const k = STATIC_MAT[cv.kind] ? cv.kind : 'block';
       if (!byKind.has(k)) byKind.set(k, { pos: [], nrm: [] });
@@ -320,6 +384,23 @@ export class Renderer {
       const sg = new THREE.BufferGeometry();
       sg.setAttribute('position', new THREE.Float32BufferAttribute(stripes.map((v, i) => (i % 3 === 1 ? v + 0.01 : v)), 3));
       grp.add(new THREE.LineSegments(sg, new THREE.LineBasicMaterial({ color: '#2a2216' })));
+    }
+    if (walls) {
+      const acc = { barrierA: [], barrierB: [] };
+      for (const w of walls) {
+        const a = wallGeometry(w);
+        acc.barrierA.push(...a.barrierA);
+        acc.barrierB.push(...a.barrierB);
+      }
+      for (const k of ['barrierA', 'barrierB']) {
+        if (!acc[k].length) continue;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(acc[k], 3));
+        g.computeVertexNormals();
+        const m = new THREE.Mesh(g, STATIC_MAT[k]);
+        m.castShadow = true; m.receiveShadow = true;
+        grp.add(m);
+      }
     }
     if (world.road) grp.add(roadMesh(world.road));
     this.scene.add(grp);
@@ -359,7 +440,7 @@ export class Renderer {
   }
 
   makeCar(car) {
-    const v = { car, group: new THREE.Group(), chunks: [], wheels: null, mats: [], dented: false, sig: NaN };
+    const v = { car, group: new THREE.Group(), chunks: [], wheels: null, mats: [], brakeMats: [], dented: false, sig: NaN };
     const model = car.model;
     const paint = new THREE.Color(car.color);
     if (model) {
@@ -381,8 +462,32 @@ export class Renderer {
         g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
         g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(c.nrm), 3).setUsage(THREE.DynamicDrawUsage));
         g.setAttribute('uv', new THREE.BufferAttribute(c.uv, 2));
-        g.setIndex(new THREE.BufferAttribute(c.idx, 1));
-        const mesh = new THREE.Mesh(g, v.mats[c.mat]);
+        let meshMat = v.mats[c.mat];
+        if (c.brakeLights) {
+          const baseMat = meshMat, brakeMat = baseMat.clone();
+          brakeMat.emissive.set(0xff2018);
+          brakeMat.emissiveMap = brakeMat.map;
+          brakeMat.emissiveIntensity = 0;
+          brakeMat.userData.base = { ...baseMat.userData.base };
+          v.mats.push(brakeMat);
+          v.brakeMats.push(brakeMat);
+          // Put ordinary triangles first and taillight triangles second, then
+          // use two material groups on this same skinned geometry.
+          const ordered = new c.idx.constructor(c.idx.length);
+          let o = 0;
+          for (let pass = 0; pass < 2; pass++) for (let i = 0; i < c.idx.length; i += 3) {
+            if ((c.brakeLights.mask[i / 3] === 1) !== (pass === 1)) continue;
+            ordered[o++] = c.idx[i]; ordered[o++] = c.idx[i + 1]; ordered[o++] = c.idx[i + 2];
+          }
+          g.setIndex(new THREE.BufferAttribute(ordered, 1));
+          const normalCount = c.idx.length - c.brakeLights.count * 3;
+          if (normalCount) g.addGroup(0, normalCount, 0);
+          g.addGroup(normalCount, c.brakeLights.count * 3, 1);
+          meshMat = [baseMat, brakeMat];
+        } else {
+          g.setIndex(new THREE.BufferAttribute(c.idx, 1));
+        }
+        const mesh = new THREE.Mesh(g, meshMat);
         const glass = c.part.startsWith('glass');
         mesh.castShadow = !glass; mesh.receiveShadow = true;
         mesh.frustumCulled = false;
@@ -484,6 +589,8 @@ export class Renderer {
 
   updateCar(v, particles) {
     const car = v.car;
+    const braking = car.ctrl.brake > 0 || (car.ctrl.handbrake > 0 && car.speedAbs > 0.5);
+    for (const m of v.brakeMats) m.emissiveIntensity = braking ? 3 : 0;
     const meshOn = v.chunks.length && v.chunks[0].mesh.parent && this.view !== 'wires';
     if (meshOn) {
       // skip re-skinning while the car (and its loose panels) sit still
@@ -598,7 +705,12 @@ export class Renderer {
     for (const p of particles) {
       if (k >= this.sparkPos.length) break;
       const s = 0.03;
-      this.sparkPos.set([p.x, p.y, p.z, p.x - p.vx * s, p.y - p.vy * s, p.z - p.vz * s], k);
+      if (p.dx !== undefined) {
+        // jet streaks: orientation comes from the exhaust pipe (or jet axis), so drifting doesn't skew them
+        this.sparkPos.set([p.x, p.y, p.z, p.x + p.dx, p.y + p.dy, p.z + p.dz], k);
+      } else {
+        this.sparkPos.set([p.x, p.y, p.z, p.x - p.vx * s, p.y - p.vy * s, p.z - p.vz * s], k);
+      }
       if (p.glass) {
         const a = Math.min(1, p.life) * 0.8;
         this.sparkPos.set([p.x, p.y, p.z, p.x + 0.04, p.y + 0.03, p.z + 0.02], k);

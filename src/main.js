@@ -5,11 +5,23 @@ import { Renderer } from './render3d.js';
 import { loadModels, MODEL_INFO } from './models.js';
 import { Sound } from './audio.js';
 import { Net, newRoomCode, cleanCode, PLAYER_COLORS } from './net.js';
+import { drawMapPreview } from './map-previews.js';
 
 const $ = (id) => document.getElementById(id);
 
+// Build stamp: if a change ever seems to have had no effect, check the console
+// or window.__wirecrash.build to see which copy the browser actually loaded.
+const BUILD = '2026-12-21s';
+
+// Paint palette for the player's car (persists). Single player uses the chosen
+// colour; online rooms keep the per-slot colours so players stay distinct.
+const CAR_COLORS = [...PLAYER_COLORS, '#f2f3f5', '#22262e', '#ffd23a', '#9fb3c8'];
+const ZERO3C = { x: 0, y: 0, z: 0 };
+const savedColor = localStorage.getItem('wirecrash.color');
+let pickedColor = CAR_COLORS.includes(savedColor) ? savedColor : CAR_COLORS[0];
+
 const canvas = $('view');
-$('loading').textContent = 'LOADING CARS…';
+$('loading').textContent = `LOADING CARS… (build ${BUILD})`;
 await loadModels();
 $('loading').textContent = '';
 const renderer = new Renderer(canvas);
@@ -23,12 +35,23 @@ const S = {
   paused: false,
   slowmo: false, autoSlow: 0, autoSlowEnabled: localStorage.getItem('wirecrash.autoslow') === '1', // off unless turned on with G
   camMode: 'chase',
-  camYaw: 0, orbit: 0, pitch: 0.32, dist: 10,
+  camYaw: 0, orbit: 0, pitch: 0.32, dist: 10, menuOrbit: 0.65,
   dragging: false,
   hist: [], impact: null,
   started: false,
   net: null, spawn: null,
 };
+
+// Menu highlighting is a controller aid, not a default selection. Keep it off
+// until a real gamepad is detected, and refresh it when one is connected/lost.
+let padSeen = false;
+function syncPadMenuHighlights() {
+  document.querySelectorAll('#map-list button').forEach((b, k) => {
+    b.classList.toggle('on', padSeen && k === S.scen);
+    b.setAttribute('aria-current', k === S.scen ? 'true' : 'false');
+  });
+  document.querySelectorAll('#intro .choose button').forEach((b) => b.classList.toggle('last', padSeen && b.dataset.mode === S.mode));
+}
 
 // ---------------- scenarios ----------------
 // the online session, when it is up and knows who hosts
@@ -38,7 +61,7 @@ function load(i) {
   S.scen = (i + SCENARIOS.length) % SCENARIOS.length;
   const net = online();
   const world = new World();
-  PLAYER.color = PLAYER_COLORS[net ? net.slot % PLAYER_COLORS.length : 0];
+  PLAYER.color = net ? PLAYER_COLORS[net.slot % PLAYER_COLORS.length] : pickedColor;
   const res = SCENARIOS[S.scen].build(world, net ? net.buildOpts() : null);
   for (const a of res.ais) a.car.isAI = true;
   S.world = world;
@@ -68,7 +91,7 @@ function load(i) {
   S.camYaw = Math.atan2(p.f.x, p.f.z);
   S.camSnap = true;
   renderer.cam.x = p.pos.x - p.f.x * 10; renderer.cam.y = 4; renderer.cam.z = p.pos.z - p.f.z * 10;
-  document.querySelectorAll('#tabs button').forEach((b, k) => b.classList.toggle('on', k === S.scen));
+  syncPadMenuHighlights();
   $('scen-name').textContent = SCENARIOS[S.scen].name;
   $('scen-blurb').textContent = SCENARIOS[S.scen].blurb;
   $('toast').classList.remove('show');
@@ -95,18 +118,120 @@ function resetKey() {
 // truss / car changes rebuild the scenario: a guest only rebuilds their own side
 function rebuild() { const net = online(); if (net && !net.isHost) load(S.scen); else choose(S.scen); }
 
+// ---------------- map selection ----------------
+const mapBtn = $('map-btn');
+const mapPanel = $('map-panel');
+const mapList = $('map-list');
+
+function buildMapList() {
+  mapList.replaceChildren();
+  SCENARIOS.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'map-choice';
+    b.dataset.scenario = s.key;
+    b.setAttribute('aria-label', `Play ${s.name}: ${s.blurb}`);
+
+    const preview = document.createElement('canvas');
+    preview.className = 'map-preview';
+    preview.width = 480; preview.height = 270;
+    preview.setAttribute('aria-hidden', 'true');
+
+    const number = document.createElement('span');
+    number.className = 'map-number';
+    number.textContent = String((i + 1) % 10).padStart(2, '0');
+    b.appendChild(preview);
+    b.appendChild(number);
+
+    const copy = document.createElement('span');
+    copy.className = 'map-copy';
+    const title = document.createElement('span');
+    title.className = 'map-title';
+    title.textContent = s.name;
+    const description = document.createElement('span');
+    description.className = 'map-description';
+    description.textContent = s.blurb;
+    const meta = document.createElement('span');
+    meta.className = 'map-meta';
+    const kind = document.createElement('span');
+    kind.textContent = ['race', 'oval', 'country'].includes(s.key) ? 'CIRCUIT' : ['downhill', 'slope'].includes(s.key) ? 'POINT TO POINT' : 'ARENA';
+    const deploy = document.createElement('span');
+    deploy.textContent = 'DEPLOY →';
+    meta.appendChild(kind); meta.appendChild(deploy);
+    copy.appendChild(title); copy.appendChild(description); copy.appendChild(meta);
+    b.appendChild(copy);
+
+    b.addEventListener('click', () => {
+      start();
+      choose(i);
+      toggleMap(false);
+      b.blur();
+    });
+    mapList.appendChild(b);
+    drawMapPreview(preview, i);
+  });
+  syncPadMenuHighlights();
+}
+
+function toggleMap(show = !mapPanel.classList.contains('show')) {
+  mapPanel.classList.toggle('show', show);
+  mapPanel.setAttribute('aria-hidden', String(!show));
+  mapBtn.classList.toggle('on', show);
+  mapBtn.setAttribute('aria-expanded', String(show));
+  document.body.classList.toggle('map-open', show);
+  if (show) {
+    toggleSettings(false);
+    toggleMp(false);
+    buildMapList();
+    const current = mapList.children[S.scen] || mapList.children[0];
+    current?.focus?.();
+  }
+}
+
+mapBtn.addEventListener('click', () => { toggleMap(); mapBtn.blur(); });
+$('map-close').addEventListener('click', () => { toggleMap(false); mapBtn.focus?.(); });
+mapPanel.addEventListener('pointerdown', (e) => { if (e.target === mapPanel) toggleMap(false); });
+mapPanel.addEventListener('keydown', (e) => {
+  if (!mapPanel.classList.contains('show')) return;
+  const choices = [...mapList.children], n = choices.length;
+  if (e.code === 'Escape') {
+    e.preventDefault(); e.stopPropagation(); toggleMap(false); mapBtn.focus?.(); return;
+  }
+  let active = choices.indexOf(document.activeElement);
+  if (active < 0) active = 0;
+  let next = active;
+  if (e.code === 'ArrowRight' || e.code === 'ArrowDown') next = (active + 1) % n;
+  else if (e.code === 'ArrowLeft' || e.code === 'ArrowUp') next = (active - 1 + n) % n;
+  else if (e.code === 'Home') next = 0;
+  else if (e.code === 'End') next = n - 1;
+  else if (e.code === 'Enter' && choices[active]) {
+    e.preventDefault(); e.stopPropagation(); choices[active].click(); return;
+  } else return;
+  e.preventDefault(); e.stopPropagation(); choices[next]?.focus?.();
+});
+document.addEventListener('pointerdown', (e) => {
+  if (mapPanel.classList.contains('show') && !mapPanel.contains(e.target) && !mapBtn.contains(e.target)) toggleMap(false);
+});
+
 // ---------------- input ----------------
 const keys = new Set();
+let alternateControls = localStorage.getItem('wirecrash.altControls') === '1';
 const KEYMAP = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
-  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'hand',
+  ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   ShiftLeft: 'boost', ShiftRight: 'boost', KeyQ: 'lift', KeyE: 'sink',
 };
+function mappedKey(code) {
+  if (code === 'Space') return alternateControls ? undefined : 'hand';
+  if (code === 'ControlLeft' || code === 'ControlRight' || code === 'Control') return alternateControls ? 'hand' : undefined;
+  return KEYMAP[code];
+}
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Escape') { toggleMap(false); toggleSettings(false); toggleMp(false); return; }
   if (!S.started && (e.code === 'Escape' || e.code === 'Tab')) return;
   start('pc');
-  const k = KEYMAP[e.code];
+  const k = mappedKey(e.code);
   if (k) { keys.add(k); e.preventDefault(); return; }
   switch (e.code) {
     case 'KeyR': resetKey(); break;
@@ -117,7 +242,7 @@ addEventListener('keydown', (e) => {
     case 'KeyM': sound.setMuted(!sound.muted); flashHint(sound.muted ? 'Sound off' : 'Sound on'); showVol(); break;
     case 'KeyP': if (!online()) S.paused = !S.paused; break;
     case 'KeyO': toggleMp(); break;
-    case 'KeyH': $('help').classList.toggle('hide'); break;
+    case 'KeyH': toggleSettings(); break;
     case 'KeyV': flashHint(`View: ${renderer.cycleView()}`); break;
     case 'KeyF': setDetail(DETAIL.value === 'fine' ? 'std' : 'fine'); flashHint(`Truss: ${DETAIL.value === 'fine' ? 'fine' : 'standard'}`); break;
     case 'KeyB': pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]); break;
@@ -126,7 +251,7 @@ addEventListener('keydown', (e) => {
       if (/^Digit[0-9]$/.test(e.code)) { const n = (+e.code.slice(5) + 9) % 10; if (n < SCENARIOS.length) choose(n); }
   }
 });
-addEventListener('keyup', (e) => { const k = KEYMAP[e.code]; if (k) keys.delete(k); });
+addEventListener('keyup', (e) => { const k = mappedKey(e.code); if (k) keys.delete(k); });
 addEventListener('blur', () => keys.clear());
 
 // mouse / touch camera drag
@@ -190,19 +315,24 @@ function doAct(a) {
   if (a === 'view') flashHint(`View: ${renderer.cycleView()}`);
   if (a === 'cam') { S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); }
 }
-$('dashmore-btn').addEventListener('click', () => { const d = $('dash'); d.classList.toggle('open'); $('dashmore-btn').textContent = d.classList.contains('open') ? 'CLOSE SETTINGS' : 'SETTINGS'; });
+// settings panel: one button on the dash instead of listing everything there
+function toggleSettings(show = !$('settings').classList.contains('show')) {
+  $('settings').classList.toggle('show', show);
+  if (show) { toggleMp(false); toggleMap(false); }
+}
+$('settings-btn').addEventListener('click', () => { start(); toggleSettings(); $('settings-btn').blur(); });
+$('settings-close').addEventListener('click', () => toggleSettings(false));
 
 // ---------------- game controller (standard mapping) ----------------
 // RT gas, LT brake/reverse, left stick steer, A jet, B or X handbrake, Y camera, LB flip, RB slow-mo,
-// Back reset, Start help, D-pad left/right scenario, up car, down view, right stick orbits the camera
+// Back reset, Start settings, D-pad left/right scenario, up car, down view, right stick orbits the camera
 const padPrev = [];
-let padSeen = false;
 function pollPad(dt) {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   let gp = null;
   for (const g of pads) if (g && g.connected) { gp = g; break; }
-  if (!gp) { if (padSeen) { padSeen = false; analog.throttle = analog.brake = analog.ly = 0; analog.boost = analog.hand = false; if (analog.src === 'pad') analog.steer = null; } return; }
-  if (!padSeen) { padSeen = true; flashHint('Controller connected'); }
+  if (!gp) { if (padSeen) { padSeen = false; syncPadMenuHighlights(); analog.throttle = analog.brake = analog.ly = 0; analog.boost = analog.hand = false; if (analog.src === 'pad') analog.steer = null; } return; }
+  if (!padSeen) { padSeen = true; syncPadMenuHighlights(); flashHint('Controller connected'); }
   const B = (i) => gp.buttons[i] || { pressed: false, value: 0 };
   const val = (i) => Math.max(B(i).value || 0, B(i).pressed ? 1 : 0);
   const dz = (v, d = 0.15) => (Math.abs(v) < d ? 0 : Math.sign(v) * (Math.abs(v) - d) / (1 - d));
@@ -222,23 +352,13 @@ function pollPad(dt) {
   if (press(4)) doAct('recover');
   if (press(5)) doAct('slow');
   if (press(8)) doAct('reset');
-  if (press(9)) $('help').classList.toggle('hide');
+  if (press(9)) toggleSettings();
   if (press(14)) choose(S.scen - 1);
   if (press(15)) choose(S.scen + 1);
   if (press(12)) pickCar(MODEL_NAMES[(MODEL_NAMES.indexOf(PLAYER.model) + 1) % MODEL_NAMES.length]);
   if (press(13)) doAct('view');
 }
 addEventListener('gamepadconnected', () => flashHint('Controller connected: press any button'));
-
-function buildTabs() {
-  const tabs = $('tabs');
-  SCENARIOS.forEach((s, i) => {
-    const b = document.createElement('button');
-    b.innerHTML = `<span>${(i + 1) % 10}</span>${s.name}`;
-    b.addEventListener('click', () => { start(); choose(i); b.blur(); });
-    tabs.appendChild(b);
-  });
-}
 
 // PC or mobile: asked on the start screen, remembered as the default for next time
 function setMode(mode) {
@@ -252,7 +372,10 @@ function start(mode) {
   sound.init();
   if (!S.started) {
     setMode(mode || S.mode || 'pc');
-    S.started = true; $('intro').classList.add('gone');
+    S.started = true;
+    $('intro').classList.add('gone');
+    document.body.classList.remove('main-menu-open');
+    S.camSnap = true;
     if (S.mode === 'mobile') {
       // full screen, sideways, where the browser allows it
       const el = document.documentElement;
@@ -264,9 +387,9 @@ function start(mode) {
   const last = localStorage.getItem('wirecrash.mode') || (matchMedia('(pointer: coarse)').matches ? 'mobile' : 'pc');
   S.mode = last;
   document.querySelectorAll('#intro .choose button').forEach((b) => {
-    b.classList.toggle('last', b.dataset.mode === last);
     b.addEventListener('click', (e) => { e.stopPropagation(); start(b.dataset.mode); });
   });
+  syncPadMenuHighlights();
 }
 
 let hintTimer = 0;
@@ -404,24 +527,53 @@ function emitFx(dt) {
         const cnt = Math.min(4, pw * 1.6 * dt * 60);
         for (let i = 0; i < cnt && P.length < 600; i++) {
           const sp = 8 + Math.random() * 8 * pw;
+          const len = sp * 0.03;
           P.push({ x: n.x - J.d[0] * 0.25 + rnd(0.12), y: n.y - J.d[1] * 0.25, z: n.z - J.d[2] * 0.25 + rnd(0.12),
-            vx: car.vel.x - J.d[0] * sp + rnd(1.2), vy: car.vel.y - J.d[1] * sp + rnd(1.2), vz: car.vel.z - J.d[2] * sp + rnd(1.2), life: 0.05 + Math.random() * 0.08 });
+            vx: car.vel.x - J.d[0] * sp + rnd(1.2), vy: car.vel.y - J.d[1] * sp + rnd(1.2), vz: car.vel.z - J.d[2] * sp + rnd(1.2), life: 0.05 + Math.random() * 0.08,
+            dx: J.d[0] * len, dy: J.d[1] * len, dz: J.d[2] * len }); // streak stays on the jet axis
         }
         if (n.y < 4 && J.d[1] > 0.5 && Math.random() < 0.25 * pw * dt * 60 * (1 - n.y / 4)) puff({ x: n.x, y: 0.1, z: n.z, vx: rnd(4), vz: rnd(4) }, 'dust', 1, 1.2);
       }
     }
-    // jet boost: a flame jet out of the back
+    // jet boost: flames out of the baked exhaust openings (falls back to the tail if a model has none)
     if (car.boosting) {
-      const F = car.f, U = car.u, P = S.particles;
-      let x = 0, y = 0, z = 0, back = Infinity;
-      for (const n of car.shell) { const d = (n.x - car.pos.x) * F.x + (n.y - car.pos.y) * F.y + (n.z - car.pos.z) * F.z; if (d < back) back = d; }
-      x = car.pos.x + F.x * back + U.x * 0.15; y = car.pos.y + F.y * back + U.y * 0.15; z = car.pos.z + F.z * back + U.z * 0.15;
+      const F = car.f, U = car.u, R = car.r, P = S.particles;
+      const fc = car.fc || ZERO3C;
+      const tips = (car.model && car.model.exhaust) || null;
+      // model-local (x left, y up, z forward) -> world, around the shell centroid that car.pos tracks.
+      // A baked outlet can have its own axis for angled side pipes; the default is straight back.
+      const tipAt = (i) => {
+        const e = tips[i % tips.length];
+        const lx = e.x - fc.x, ly = e.y - fc.y, lz = e.z - fc.z;
+        const dir = e.dx === undefined ? { x: -F.x, y: -F.y, z: -F.z } : {
+          x: -R.x * e.dx + U.x * e.dy + F.x * e.dz,
+          y: -R.y * e.dx + U.y * e.dy + F.y * e.dz,
+          z: -R.z * e.dx + U.z * e.dy + F.z * e.dz,
+        };
+        return { x: car.pos.x - R.x * lx + U.x * ly + F.x * lz,
+          y: car.pos.y - R.y * lx + U.y * ly + F.y * lz,
+          z: car.pos.z - R.z * lx + U.z * ly + F.z * lz, dir };
+      };
+      let tail = null;
+      if (!tips) {
+        let back = Infinity;
+        for (const n of car.shell) { const d = (n.x - car.pos.x) * F.x + (n.y - car.pos.y) * F.y + (n.z - car.pos.z) * F.z; if (d < back) back = d; }
+        tail = { x: car.pos.x + F.x * back + U.x * 0.15, y: car.pos.y + F.y * back + U.y * 0.15, z: car.pos.z + F.z * back + U.z * 0.15,
+          dir: { x: -F.x, y: -F.y, z: -F.z } };
+      }
       const nJet = Math.round(10 * dt * 60);
       for (let i = 0; i < nJet && P.length < 600; i++) {
         const sp = 14 + Math.random() * 10;
-        P.push({ x: x + rnd(0.3), y: y + rnd(0.2), z: z + rnd(0.3), vx: car.vel.x - F.x * sp + rnd(2.5), vy: car.vel.y - F.y * sp + rnd(2.5) + 2, vz: car.vel.z - F.z * sp + rnd(2.5), life: 0.08 + Math.random() * 0.14 });
+        const o = tips ? tipAt(i) : tail, D = o.dir;
+        // Keep the streak on the pipe axis, opposite its travel, even while the car drifts.
+        const len = sp * (0.02 + Math.random() * 0.018);
+        P.push({ x: o.x + rnd(0.05), y: o.y + rnd(0.05), z: o.z + rnd(0.05), vx: car.vel.x + D.x * sp + rnd(1.6), vy: car.vel.y + D.y * sp + rnd(1.6) + 2, vz: car.vel.z + D.z * sp + rnd(1.6), life: 0.08 + Math.random() * 0.14,
+          dx: -D.x * len, dy: -D.y * len, dz: -D.z * len });
       }
-      if (Math.random() < 0.5 * dt * 60) puff({ x, y, z, vx: car.vel.x * 0.4 - F.x * 4, vz: car.vel.z * 0.4 - F.z * 4 }, 'smoke', 1, 0.8);
+      if (Math.random() < 0.5 * dt * 60) {
+        const o = tips ? tipAt(Math.floor(Math.random() * tips.length)) : tail;
+        puff({ x: o.x, y: o.y, z: o.z, vx: car.vel.x * 0.4 + o.dir.x * 4, vz: car.vel.z * 0.4 + o.dir.z * 4 }, 'smoke', 1, 0.8);
+      }
     }
     // a badly wrecked car smokes from the engine bay
     const integ = car.integrity();
@@ -493,6 +645,17 @@ function angLerp(a, b, t) { let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI
 
 function updateCamera(realDt) {
   const p = S.player, cam = renderer.cam;
+  if (!S.started) {
+    // Main-menu showcase: hold the car still and orbit the camera around it.
+    S.menuOrbit += realDt * 0.22;
+    const d = 7.2, yaw = S.menuOrbit;
+    cam.x = p.pos.x + Math.sin(yaw) * d;
+    cam.y = p.pos.y + 3.1;
+    cam.z = p.pos.z + Math.cos(yaw) * d;
+    cam.tx = p.pos.x; cam.ty = p.pos.y + 0.65; cam.tz = p.pos.z;
+    renderer.shake = 0;
+    return;
+  }
   // follow a smoothed point, not the raw center of the wobbling soft body
   const T = S.camT || (S.camT = { x: p.pos.x, y: p.pos.y, z: p.pos.z });
   if (S.camSnap) { T.x = p.pos.x; T.y = p.pos.y; T.z = p.pos.z; S.camSnap = false; }
@@ -589,13 +752,20 @@ function updateRaceHUD() {
 }
 
 // ---------------- HUD ----------------
+const GAUGE_MAX = 360; // km/h shown at the end of the speedometer sweep
 let hudT = 0;
 function updateHUD(realDt) {
   hudT -= realDt;
   if (hudT > 0) return;
   hudT = 0.08;
   const p = S.player;
-  $('speed').textContent = Math.round(Math.abs(p.speed) * 3.6);
+  const kmh = Math.round(Math.abs(p.speed) * 3.6);
+  $('speed').textContent = kmh;
+  const frac = Math.min(1, kmh / GAUGE_MAX);
+  const arc = $('speedarc');
+  arc.style.strokeDashoffset = (100 - frac * 100).toFixed(1);
+  const col = frac > 0.92 ? '#ff3b2f' : frac > 0.72 ? '#ffb13d' : '';
+  if (arc.style.stroke !== col) arc.style.stroke = col;
   const integ = p.integrity();
   $('intbar').style.width = (integ * 100).toFixed(1) + '%';
   $('intbar').style.background = integ > 0.6 ? 'var(--cyan)' : integ > 0.3 ? '#ffb13d' : '#ff3b2f';
@@ -625,7 +795,7 @@ function frame(now) {
   const real = Math.min(MAX_FRAME, (now - last) / 1000);
   last = now;
   pollPad(real);
-  if (!S.paused) {
+  if (!S.paused && S.started) {
     // step the physics by this frame's own duration (in whole 720 Hz substeps), so the car moves
     // the same amount every frame at any refresh rate: no stutter against the camera
     const h = S.world.h;
@@ -637,7 +807,7 @@ function frame(now) {
   }
   if (S.net) S.net.postFrame(real);
   updateCamera(real);
-  renderer.draw(S.world, S.cars, S.particles, { player: S.player, fx: S.fx });
+  renderer.draw(S.world, S.started ? S.cars : [S.player], S.particles, { player: S.player, fx: S.fx });
   updateHUD(real);
   updateLabels();
   const p = S.player;
@@ -675,6 +845,23 @@ volEl.addEventListener('change', () => volEl.blur());
 volEl.addEventListener('pointerup', () => volEl.blur());
 softEl.addEventListener('pointerup', () => softEl.blur());
 
+// alternate keyboard layout: Control replaces Space as the drift/brake key
+const altControlsEl = $('alt-controls');
+function updateAlternateControlsUI() {
+  altControlsEl.setAttribute('aria-checked', String(alternateControls));
+  altControlsEl.classList.toggle('on', alternateControls);
+  $('drift-key').textContent = alternateControls ? 'CTRL' : 'SPACE';
+  $('drift-help').textContent = alternateControls ? 'drift / brake (Space disabled)' : 'handbrake / drift';
+}
+altControlsEl.addEventListener('click', () => {
+  alternateControls = !alternateControls;
+  localStorage.setItem('wirecrash.altControls', alternateControls ? '1' : '0');
+  keys.delete('hand'); // don't leave a drift stuck on while changing layouts
+  updateAlternateControlsUI();
+  altControlsEl.blur();
+});
+updateAlternateControlsUI();
+
 // truss detail (persists; rebuilds the scenario)
 function setDetail(d) {
   DETAIL.value = d;
@@ -706,12 +893,34 @@ for (const name of MODEL_NAMES) {
   document.querySelectorAll('#cars button').forEach((b) => b.classList.toggle('on', b.dataset.car === PLAYER.model));
 }
 
+// player car colour picker (persists; single player; online uses the room slot colour)
+function pickColor(c) {
+  pickedColor = c;
+  PLAYER.color = c;
+  localStorage.setItem('wirecrash.color', c);
+  document.querySelectorAll('#colors button').forEach((b) => b.classList.toggle('on', b.dataset.color === c));
+  rebuild();
+}
+for (const c of CAR_COLORS) {
+  const b = document.createElement('button');
+  b.dataset.color = c;
+  b.style.background = c;
+  b.title = c;
+  b.setAttribute('aria-label', `Paint ${c}`);
+  b.addEventListener('click', () => { start(); pickColor(c); b.blur(); });
+  $('colors').appendChild(b);
+}
+document.querySelectorAll('#colors button').forEach((b) => b.classList.toggle('on', b.dataset.color === pickedColor));
+
 // ---------------- online ----------------
 const params = new URLSearchParams(location.search);
 const LOCAL_NET = params.get('net') === 'local'; // same-browser test transport
 const mpEl = $('mp');
 $('mpname').value = localStorage.getItem('wirecrash.name') || '';
-function toggleMp(show = !mpEl.classList.contains('show')) { mpEl.classList.toggle('show', show); if (show) updateMpUI(); }
+function toggleMp(show = !mpEl.classList.contains('show')) {
+  mpEl.classList.toggle('show', show);
+  if (show) { $('settings').classList.remove('show'); toggleMap(false); updateMpUI(); }
+}
 function setMpStatus(t) { $('mpstatus').textContent = t || ''; }
 function playerName() {
   const n = $('mpname').value.trim().slice(0, 16) || 'player ' + ((Math.random() * 900 + 100) | 0);
@@ -808,9 +1017,9 @@ function updateLabels() {
   for (const [car, el] of labelEls) if (!seen.has(car)) { el.remove(); labelEls.delete(car); }
 }
 
-buildTabs();
 load(0);
 requestAnimationFrame(frame);
 
 // debug/test hook
-window.__wirecrash = { S, load, keys, renderer, tick, goOnline, leaveOnline, choose };
+window.__wirecrash = { S, load, keys, renderer, tick, goOnline, leaveOnline, choose, build: BUILD };
+console.info('WireCrash build', BUILD);

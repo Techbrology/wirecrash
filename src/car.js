@@ -13,7 +13,7 @@ export const DEFAULT_LATTICE = {
 
 const FINE_DEFAULT = refineLattice(DEFAULT_LATTICE);
 
-export const SOFTNESS = { value: 0.55 };
+export const SOFTNESS = { value: 0.40 };
 export const FINE_COMPLIANCE = { value: 1.0 };
 // truss detail: 'std' (3x2x5 box) or 'fine' (5x3x9 box, ~3x the beams)
 export const DETAIL = { value: 'std' };
@@ -131,6 +131,12 @@ export class Car {
     const roof = LAT.roof.map((l) => { const n = mk(l, { mass: roofMass, r: 0.22, hr: 0.22, mu: 0.55 }); n.roof = true; return n; });
     const shell = chassis.concat(roof);
     this.shell = shell;
+    {
+      // mass-weighted rest centroid of the shell (matches updateFrame's car.pos)
+      let m = 0, cx = 0, cy = 0, cz = 0;
+      for (const n of shell) { m += n.mass; cx += n.local[0] * n.mass; cy += n.local[1] * n.mass; cz += n.local[2] * n.mass; }
+      this.fc = { x: cx / m, y: cy / m, z: cz / m };
+    }
 
     const dzs = LAT.zs[1] - LAT.zs[0];
     const diag = Math.hypot(LAT.xs[1] - LAT.xs[0], LAT.ys[1] - LAT.ys[0], dzs);

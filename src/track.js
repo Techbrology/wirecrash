@@ -68,18 +68,35 @@ export function buildCircuit(world, ctrl = CIRCUIT, width = 16) {
   const path = samplePath(ctrl, 3);
   const { pts } = path;
   const off = width / 2 + 0.9;
+  // Collision keeps one box per ~6 m, overlapping its neighbours by 0.5 m so
+  // the wall is continuous round the bends. Rendering does not use those boxes:
+  // the renderer draws `path.walls` below as one mitered strip per side,
+  // because a row of overlapping boxes shared coplanar side and top faces at
+  // every joint, which z-fought.
+  const walls = [];
   for (const side of [-1, 1]) {
-    const edge = pts.map((p) => [p.x + p.nx * off * side, p.z + p.nz * off * side]);
-    // skip every other sample: walls ~6 m long
-    for (let i = 0; i < edge.length; i += 2) {
-      const a = edge[i], b = edge[(i + 2) % edge.length];
+    const edge = [];
+    for (let i = 0; i < pts.length; i += 2) {
+      const p = pts[i];
+      edge.push([p.x + p.nx * off * side, p.z + p.nz * off * side]);
+    }
+    for (let k = 0; k < edge.length; k++) {
+      const a = edge[k], b = edge[(k + 1) % edge.length];
       const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz);
-      const cv = boxConvex((a[0] + b[0]) / 2, 0.5, (a[1] + b[1]) / 2, 0.35, 0.5, L / 2 + 0.25, Math.atan2(dx, dz));
-      cv.kind = (i / 2) % 2 ? 'barrierA' : 'barrierB';
+      if (L < 1e-6) continue;
+      const cv = boxConvex((a[0] + b[0]) / 2, 0.5, (a[1] + b[1]) / 2,
+        0.35, 0.5, L / 2 + 0.25, Math.atan2(dx, dz));
+      cv.kind = k % 2 ? 'barrierA' : 'barrierB';
       world.addConvex(cv);
     }
+    walls.push({
+      pts: edge,
+      kinds: edge.map((_, k) => (k % 2 ? 'barrierA' : 'barrierB')),
+      half: 0.35, height: 1,
+    });
   }
   path.width = width;
+  path.walls = walls;
   world.road = path;
   return path;
 }
@@ -142,7 +159,10 @@ export function buildDownhill(world, { length: L, height: H0, width: W } = DOWNH
     const A = pts[i], B = pts[Math.min(n - 1, i + 4)], f = frame(A, B);
     const m = [(A.x + B.x) / 2, (A.y + B.y) / 2, (A.z + B.z) / 2];
     const at = (lat, up) => [m[0] + f.ex[0] * lat + f.ey[0] * up, m[1] + f.ex[1] * lat + f.ey[1] * up, m[2] + f.ex[2] * lat + f.ey[2] * up];
-    for (const side of [-1, 1]) add(orientedBoxConvex(at(side * (W / 2 + 0.35), 0.45), f.ex, f.ey, f.ez, 0.3, 0.55, f.len / 2 + 0.35, k % 2 ? 'barrierA' : 'barrierB').seam());
+    // same trick as the circuit: the white rail sits a shade proud of the red
+    // one so the overlapping ends don't share coplanar faces
+    const white = k % 2 === 1, grow = white ? 0.02 : 0;
+    for (const side of [-1, 1]) add(orientedBoxConvex(at(side * (W / 2 + 0.35), 0.45 + grow / 2), f.ex, f.ey, f.ez, 0.3 + grow, 0.55 + grow / 2, f.len / 2 + 0.35, white ? 'barrierA' : 'barrierB').seam());
     // concrete legs holding the road up
     if (k % 4 === 2 && A.y > 5) add(prismConvex(A.x, A.z, 1.3, A.y - 1.75, 8));
   }

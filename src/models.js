@@ -30,6 +30,37 @@ export const MODEL_INFO = {
 };
 export const DETACHABLE = ['hood', 'trunk', 'bumperF', 'bumperR'];
 
+// The opaque light material contains both headlights and taillights in one chunk.
+// Find the disconnected rear, low components so braking can emissive-light only the
+// taillights, not the headlights or rear window. The mask is cached on each chunk.
+function brakeLightTriangles(c, material) {
+  if (material?.name !== 'UCB_Lights_and_Glass') return null;
+  const n = c.pos.length / 3, idx = c.idx, triangles = idx.length / 3;
+  const parent = new Int32Array(n);
+  for (let i = 0; i < n; i++) parent[i] = i;
+  const root = (i) => {
+    while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; }
+    return i;
+  };
+  const join = (a, b) => { a = root(a); b = root(b); if (a !== b) parent[b] = a; };
+  for (let i = 0; i < idx.length; i += 3) { join(idx[i], idx[i + 1]); join(idx[i], idx[i + 2]); }
+  const maxY = new Float64Array(n).fill(-Infinity), maxZ = new Float64Array(n).fill(-Infinity);
+  for (let i = 0; i < n; i++) {
+    const r = root(i), y = c.pos[i * 3 + 1], z = c.pos[i * 3 + 2];
+    if (y > maxY[r]) maxY[r] = y;
+    if (z > maxZ[r]) maxZ[r] = z;
+  }
+  const mask = new Uint8Array(triangles);
+  let count = 0;
+  for (let t = 0; t < triangles; t++) {
+    const r = root(idx[t * 3]);
+    // Model space is x=left, y=up, z=forward. Rear lights sit behind the
+    // cabin and below the rear glass; the high central brake lamp is included.
+    if (maxZ[r] < -0.5 && maxY[r] < 1.0) { mask[t] = 1; count++; }
+  }
+  return count ? { mask, count } : null;
+}
+
 // fetchers can be swapped for node (tests)
 export async function loadModels(base = 'assets/', io = null) {
   const getJSON = io ? io.json : async (p) => (await fetch(p)).json();
@@ -44,10 +75,13 @@ export async function loadModels(base = 'assets/', io = null) {
       const n8 = new Int8Array(buf, c.nrm, c.verts * 3);
       const nrm = new Float32Array(c.verts * 3);
       for (let i = 0; i < nrm.length; i++) nrm[i] = n8[i] / 127;
-      model.chunks.push({ part: c.part, mat: c.mat, pos, uv, idx, nrm });
+      const chunk = { part: c.part, mat: c.mat, pos, uv, idx, nrm };
+      chunk.brakeLights = brakeLightTriangles(chunk, h.materials[c.mat]);
+      model.chunks.push(chunk);
     }
     model.lattice = fitLattice(model);
     model.lattices = { std: model.lattice, fine: refineLattice(model.lattice) };
+    model.exhaust = exhaustTips(model);
     model.parts = {};
     for (const p of DETACHABLE) {
       const verts = model.chunks.filter((c) => c.part === p).map((c) => c.pos);
@@ -57,6 +91,41 @@ export async function loadModels(base = 'assets/', io = null) {
     MODELS[name] = model;
   }));
   return MODELS;
+}
+
+// The source meshes do not have named exhaust nodes. These are the exhaust openings
+// of the cylindrical pipe islands already baked into the models, in model-local
+// coordinates (x = left, y = up, z = forward). Do not add replacement pipe meshes:
+// the flames should come out of the geometry the artist already provided. An optional
+// fourth through sixth entry is the outlet axis in the same local coordinate system;
+// without one, the flame uses the car's rear axis. Models without a clearly identifiable
+// pipe return null and use the tail fallback.
+const BAKED_EXHAUST = {
+  phoenix: [[-0.50243, 0.39602, -2.37717], [0.50434, 0.39777, -2.37717]],
+  canyon: [[-0.50338, 0.22956, -2.56915], [0.50339, 0.22956, -2.56915]],
+  duke: [[-0.4168, 0.39603, -2.47185], [0.41363, 0.39603, -2.47185]],
+  rancher: [[-0.40189, 0.32909, -2.38033], [0.40189, 0.32909, -2.38033]],
+  fairheaven: [[-0.39967, 0.27253, -2.32938], [0.40053, 0.27308, -2.32938]],
+  illinois: [[-0.5149, 0.33074, -2.51193], [0.5149, 0.33074, -2.51193]],
+  kiri: [[-0.39234, 0.32233, -2.10381], [0.39347, 0.32311, -2.10381]],
+  maureen: [[-0.15409, 0.47296, -1.9647], [0.15409, 0.47296, -1.9647]],
+  negotiator: [[0.39047, 0.28009, -2.08888]],
+  riverside: [[0.39006, 0.30599, -2.19512]],
+  cheetah: [[-0.49989, 0.2281, -2.10127], [-0.38614, 0.2281, -2.10127], [0.38614, 0.2281, -2.10127], [0.49989, 0.2281, -2.10127]],
+  roadster: [[0, 0.3451, -1.8711], [0, 0.4181, -1.8696]],
+  // The Interceptor has a pair of bent side pipes on each side. These are the
+  // outer mouth rims, with axes following each pipe from its inner end outward
+  // and rearward; they are not trunk or bumper fallback positions.
+  exterminator: [
+    [-0.793044, 0.152026, -0.653334, -0.792566, -0.032583, -0.608915],
+    [-0.793044, 0.152918, -0.784625, -0.792566, -0.032583, -0.608915],
+    [0.793044, 0.152026, -0.653334, 0.792566, -0.032583, -0.608915],
+    [0.793044, 0.152918, -0.784625, 0.792566, -0.032583, -0.608915],
+  ],
+};
+function exhaustTips(model) {
+  const tips = BAKED_EXHAUST[model.name];
+  return tips ? tips.map(([x, y, z, dx, dy, dz]) => ({ x, y, z, ...(dx === undefined ? {} : { dx, dy, dz }) })) : null;
 }
 
 function eachVert(arrs, f) { for (const a of arrs) for (let i = 0; i < a.length; i += 3) f(a[i], a[i + 1], a[i + 2]); }

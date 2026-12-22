@@ -56,7 +56,7 @@ async function trysteroTransport(code, onError) {
 // around the room, so it works on any network. Set RELAY_URL to its wss:// address; ?relay=wss://... in
 // the page address overrides it (and ?relay=off turns it off). If it can't be reached, the game falls back
 // to direct connections.
-export const RELAY_URL = 'wss://copyright-car-barbara-respond.trycloudflare.com';
+export const RELAY_URL = '';
 // read once at load: joining a room rewrites the page address
 const RELAY_PARAM = new URLSearchParams(globalThis.location?.search || '').get('relay');
 export function relayUrl() {
