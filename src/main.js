@@ -69,6 +69,7 @@ function load(i) {
   S.ais = res.ais;
   S.goal = res.goal;
   S.race = res.race || null;
+  S.city = res.city || null;
   S.cars = world.bodies.filter((b) => b.car).map((b) => b.car);
   S.player.hover = !!S.hover;
   S.spawn = { x: S.player.pos.x, z: S.player.pos.z, yaw: Math.atan2(S.player.f.x, S.player.f.z) };
@@ -139,7 +140,7 @@ function buildMapList() {
 
     const number = document.createElement('span');
     number.className = 'map-number';
-    number.textContent = String((i + 1) % 10).padStart(2, '0');
+    number.textContent = i < 10 ? String((i + 1) % 10).padStart(2, '0') : i === 10 ? '−' : String(i + 1);
     b.appendChild(preview);
     b.appendChild(number);
 
@@ -249,6 +250,7 @@ addEventListener('keydown', (e) => {
     case 'KeyG': S.autoSlowEnabled = !S.autoSlowEnabled; localStorage.setItem('wirecrash.autoslow', S.autoSlowEnabled ? '1' : '0'); flashHint(`Auto slow-mo ${S.autoSlowEnabled ? 'on' : 'off'}`); break;
     default:
       if (/^Digit[0-9]$/.test(e.code)) { const n = (+e.code.slice(5) + 9) % 10; if (n < SCENARIOS.length) choose(n); }
+      if (e.code === 'Minus' && SCENARIOS.length > 10) choose(10);
   }
 });
 addEventListener('keyup', (e) => { const k = mappedKey(e.code); if (k) keys.delete(k); });
@@ -422,6 +424,7 @@ function tick(dt, realDt = dt) {
   for (const ai of S.ais) ai.update(dt);
   for (const car of S.cars) car.updateSteering(dt);
   if (S.net) S.net.preStep(dt);
+  if (S.city) updateCity(dt);
   S.world.step(dt);
   for (const car of S.cars) { car.flushDetached(); car.updateFrame(); }
   if (S.race && S.started) S.race.update(dt);
@@ -432,6 +435,34 @@ function tick(dt, realDt = dt) {
   updateFx(dt);
   trackImpact(dt, ts);
   if (S.autoSlow > 0) S.autoSlow -= realDt;
+}
+
+// the city: street furniture wakes, signals cycle, wrecked traffic gets towed (a fresh car takes its place)
+function updateCity(dt) {
+  const city = S.city;
+  city.update(dt, S.cars.filter((c) => c === S.player || c.human));
+  for (const [old, car] of city.swaps) {
+    const i = S.cars.indexOf(old);
+    if (i >= 0) S.cars[i] = car; else S.cars.push(car);
+    car.isAI = true;
+  }
+  city.swaps.length = 0;
+  for (const e of city.events) if (e.type === 'redlight' && e.car === S.player) flashHint('Ran a red light!');
+  city.events.length = 0;
+  const pe = city.props.events;
+  for (const e of pe) {
+    const p = e.prop, n = p.nodes[p.nodes.length - 1];
+    if (p.type === 'trafficlight' || p.type === 'streetlight') { spawnSparks({ x: p.home[0], y: p.home[1] + 0.2, z: p.home[2] }, 14, 5); sound.crash(0.35, timeScale()); }
+    else if (p.type === 'tree' || p.type === 'hydrant' || p.type === 'pump') { puff({ x: n.x, y: n.y, z: n.z }, 'dust', 4, 2); sound.crash(0.3, timeScale()); }
+  }
+  pe.length = 0;
+  // knocked-off hydrants gush for a while
+  for (const p of city.props.list) {
+    if (!(p.spray > 0)) continue;
+    const a = p.sprayAt, k = Math.min(1, p.spray / 4);
+    for (let i = 0; i < 3; i++) addFx({ kind: 'water', x: a[0] + rnd(0.2), y: a[1] + 0.2, z: a[2] + rnd(0.2), vx: rnd(2.5), vy: (9 + Math.random() * 4) * k, vz: rnd(2.5),
+      size: 0.35, grow: 2.2, life: 0, max: 1.4 + Math.random() * 0.4, shade: 0.9, water: true });
+  }
 }
 
 function handleEvents(ts) {
@@ -593,6 +624,9 @@ function updateFx(dt) {
     if (p.kind === 'debris') {
       p.vy -= 9.81 * dt;
       if (p.y < 0.02 && p.vy < 0) { p.y = 0.02; p.vy *= -0.3; p.vx *= 0.55; p.vz *= 0.55; }
+    } else if (p.kind === 'water') {
+      p.vy -= 9.81 * dt;
+      if (p.y < 0.05 && p.vy < 0) { p.y = 0.05; p.vy = 0; p.vx *= 0.8; p.vz *= 0.8; }
     } else {
       const drag = Math.exp(-dt * 2.2);
       p.vx *= drag; p.vz *= drag; p.vy = p.vy * drag + (p.kind === 'dust' ? -0.3 : 0.5) * dt;
@@ -785,6 +819,10 @@ function updateHUD(realDt) {
     goal = integ < 0.12 ? 'You are wrecked. Press R to retry.' : hunters.length && wrecked === hunters.length ? 'Arena cleared! Press R to go again.' : `Hunters wrecked: ${wrecked} / ${hunters.length}`;
   }
   if (goal === 'race') goal = updateRaceHUD();
+  if (goal === 'city') {
+    const st = S.city.stats;
+    goal = `Smashed ${st.smashed}  ·  Traffic wrecked ${st.wrecked}  ·  Red lights run ${st.redLights}`;
+  }
   $('goal').textContent = goal;
 }
 

@@ -13,7 +13,8 @@ export class Node {
     this.x = x; this.y = y; this.z = z;
     this.px = x; this.py = y; this.pz = z;
     this.mass = o.mass ?? 1;
-    this.im = 1 / this.mass;
+    this.pin = !!o.pin;        // fixed in place (the ground end of a bolted-down prop): never moves
+    this.im = this.pin ? 0 : 1 / this.mass;
     this.r = o.r ?? 0.25;      // radius vs. static world
     this.hr = o.hr ?? 0.42;    // radius vs. other bodies
     this.mu = o.mu ?? 0.5;     // friction vs. static world
@@ -63,6 +64,7 @@ export class Body {
     this.maxX = 0; this.maxY = 0; this.maxZ = 0;
     this.brokenCount = 0;
     this.car = null; this.part = null; this.ignore = null;
+    this.fixed = false; // bolted to the ground (a city prop still standing): skips other fixed bodies
     this.touchT = -1; // world time of the last contact with another body
   }
   addNode(n) { n.body = this; this.nodes.push(n); return n; }
@@ -281,6 +283,7 @@ export class World {
     const damp = this.damping;
     for (const b of this.bodies) {
       for (const n of b.nodes) {
+        if (n.pin) { n.x = n.px; n.y = n.py; n.z = n.pz; continue; }
         const vx = (n.x - n.px) * damp, vy = (n.y - n.py) * damp, vz = (n.z - n.pz) * damp;
         n.px = n.x; n.py = n.y; n.pz = n.z;
         n.x += vx; n.y += vy + g; n.z += vz;
@@ -347,6 +350,7 @@ export class World {
     const grid = this._grid, CS = this._cs, NONE = [];
     for (const body of this.bodies) {
       for (const n of body.nodes) {
+        if (n.pin) continue;
         // ground plane
         if (n.y < n.r) {
           const depth = n.r - n.y;
@@ -407,6 +411,7 @@ export class World {
       for (let j = i + 1; j < bodies.length; j++) {
         const B = bodies[j];
         if (A.ignore === B || B.ignore === A) continue;
+        if (A.fixed && B.fixed) continue; // two bolted-down props
         if (A.maxX + pad < B.minX || B.maxX + pad < A.minX ||
             A.maxY + pad < B.minY || B.maxY + pad < A.minY ||
             A.maxZ + pad < B.minZ || B.maxZ + pad < A.minZ) continue;
@@ -441,6 +446,7 @@ export class World {
         const d = Math.sqrt(d2);
         const nx = dx / d, ny = dy / d, nz = dz / d;
         const w = p.im + q.im;
+        if (w <= 0) continue; // two pinned anchors
         const pen = R - d;
         // relative displacement this step (q relative to p)
         const rvx = (q.x - q.px) - (p.x - p.px), rvy = (q.y - q.py) - (p.y - p.py), rvz = (q.z - q.pz) - (p.z - p.pz);
@@ -506,6 +512,7 @@ export class World {
         const nx = dx / d, ny = dy / d, nz = dz / d;
         const wa = 1 - t, wc = t;
         const w = p.im + wa * wa * a.im + wc * wc * c.im;
+        if (w <= 0) continue;
         // relative velocity (node vs point on wire) before correction
         const rvx = (p.x - p.px) - wa * (a.x - a.px) - wc * (c.x - c.px);
         const rvy = (p.y - p.py) - wa * (a.y - a.py) - wc * (c.y - c.py);

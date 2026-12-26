@@ -27,7 +27,7 @@ then visit <http://localhost:8000>.
 | Q / E | hover: climb / sink (W/S fly forward / back, A/D turn) |
 | R | reset scenario |
 | Enter | back on your wheels (in a race: back on the track) |
-| 1 – 9, 0 | pick scenario |
+| 1 – 9, 0, − | pick scenario (or the MAP button) |
 | T | slow motion |
 | C | camera: chase / orbit / cinema |
 | V | view: model / x-ray / wires |
@@ -76,13 +76,17 @@ The start screen asks whether you're on **PC** or **mobile** (it remembers your 
 8. **Country Loop** (easy-medium) – a 950 m track of sweeping bends with twelve cars
 9. **Downhill Dash** – point to point down a 720 m mountain road on stilts, 46 m of drop, eight cars. Blocks, gates and pillar slaloms on the road; fall off and you're put back on
 10. **Big Slope** (key 0) – one wide, steady 850 m hillside at 17%, 80 m across, ten cars. Hazard blocks, pillars and orange kickers scattered over the slope; pick your own line.
+11. **City** (key −) – free roam in a 4 × 4 block grid, 350 m across: downtown towers, brick mid-rises with alleys you can cut through, a street of houses, a park with a fountain, a raised parking lot, a gas station under a canopy, and a fenced construction site with a ramp up onto a half-built deck to jump off.
+    - **Traffic**: twelve cars drive the lanes on the right, pick turns at random, keep their distance, stop at red lights, wait for a gap before turning left and stop at the stop signs where side streets meet the ring road. Wreck one and it's cleared away once you're out of sight; a fresh car joins somewhere else.
+    - **Signals** cycle at the nine downtown intersections. Knock a signal pole down and that intersection goes to flashing yellow; traffic treats it as an all-way stop. Running a red counts on the HUD.
+    - **Breakable street furniture**, about 800 pieces, all soft bodies like the cars: lamp posts and mast-arm signals (bolted down: a hard enough hit shears the base and the pole goes over), hydrants (gush water when knocked off), stop and street signs, parking meters, trees (tough), gas pumps, bins, newspaper boxes, benches, cones, construction barriers and dumpsters. The HUD counts what you've smashed.
 
 ## Playing online
 
 Press **O** (or **PLAY ONLINE** in the left panel), pick a name and **create a room**. Send the link (or the 6-letter code) to friends; up to 8 players.
 
-- The host (whoever made the room) picks the scenario with 1–9 and 0 or the tabs, and **R** restarts it for everyone. Guests' **R** puts them back at their start spot.
-- Every scenario works online. The host's machine runs the AI racers, derby hunters and parked cars; in races humans fill the back of the grid and the AI fills the rest.
+- The host (whoever made the room) picks the scenario with the number keys or the MAP panel, and **R** restarts it for everyone. Guests' **R** puts them back at their start spot.
+- Every scenario works online. The host's machine runs the AI racers, derby hunters, city traffic and parked cars; in races humans fill the back of the grid and the AI fills the rest. In the city each player's street furniture is their own (it isn't sent over the network).
 - If the host leaves, the next player takes over and the scenario restarts.
 - No slow-mo or pause online.
 
@@ -139,9 +143,12 @@ Particles: sparks (impacts, snapping beams, bodywork scraping the ground), tire 
 index.html        UI + styles
 src/physics.js    nodes, beams, world, colliders
 src/car.js        car construction, tire model, AI driver
-src/scenarios.js  the six levels
+src/scenarios.js  the levels
 src/track.js      race tracks (circuit, oval, country loop): spline, waypoints, barriers
 src/race.js       race rules (laps, positions) and the racing AI
+src/city.js       the city: street grid, blocks, signals, and the traffic driver
+src/props.js      breakable street furniture (small soft bodies that sleep until something comes near)
+src/cityview.js   draws the city: markings, buildings with windows, instanced props, signal lights
 src/net.js        online play: rooms, host, car snapshots, remote cars
 src/models.js     model loading, lattice fitting, skinning
 src/render3d.js   three.js renderer (rigged bodies, wheels, wire overlay)

@@ -3,6 +3,7 @@ import { Car, AIDriver } from './car.js';
 import { MODELS, MODEL_NAMES } from './models.js';
 import { buildCircuit, buildDownhill, buildSlope, CIRCUIT, OVAL, COUNTRY } from './track.js';
 import { Race, RaceDriver } from './race.js';
+import { buildCity, TrafficDriver, CITY } from './city.js';
 export { MODEL_NAMES };
 
 export const COLORS = {
@@ -213,4 +214,49 @@ export const SCENARIOS = [
     key: 'slope', name: 'Big Slope', rivals: 9, build: buildSlope, across: 5, gap: 7, lanes: [14, 7, 0, -7, -14],
     blurb: 'One wide, steady 850 m hillside. Pick your line around the blocks and pillars, hit the orange kickers. Shift = jet boost.',
   }),
+  {
+    key: 'city',
+    name: 'City',
+    blurb: 'Free roam downtown: traffic and signals, a park, a parking lot, a construction site with a ramp deck, and street furniture to flatten.',
+    build(world, mp = null) {
+      const host = hostsCars(mp);
+      const city = buildCity(world, { host });
+      const nTraffic = host ? 12 : 0;
+      // you start on the street running north through the middle, the signals of downtown ahead
+      const slot = mp ? mp.slot : 0;
+      const start = { x: -CITY.LANES[slot % 2], z: -52 - Math.floor(slot / 2) * 9, yaw: 0 };
+      const player = playerCar(world, start);
+      if (host) {
+        const spots = city.parkedSpots.slice().sort(() => Math.random() - 0.5).slice(0, 5);
+        for (const sp of spots) parked(world, sp.x, sp.z, sp.yaw + (Math.random() < 0.5 ? Math.PI : 0), CITY.CURB + 0.05);
+      }
+      // traffic spread over the streets, none right on top of you
+      const ais = [];
+      const all = () => city.cars;
+      city.spawnSpot = (awayFrom, minDist) => {
+        const inters = [...city.inters.values()];
+        for (let tries = 0; tries < 200; tries++) {
+          const A = inters[Math.floor(Math.random() * inters.length)];
+          const ds = city.neighbors(A), d = ds[Math.floor(Math.random() * ds.length)];
+          const s = 18 + Math.random() * (CITY.S - 40), lane = Math.random() < 0.5 ? 0 : 1;
+          const sp = city.laneSpot(A, d, s, lane);
+          if (awayFrom.some((p) => (p.x - sp.x) ** 2 + (p.z - sp.z) ** 2 < minDist * minDist)) continue;
+          if (world.bodies.some((b) => b.car && (b.car.pos.x - sp.x) ** 2 + (b.car.pos.z - sp.z) ** 2 < 14 * 14)) continue;
+          return { ...sp, A, d, s, lane };
+        }
+        return null;
+      };
+      city.makeCar = (sp, k) => new Car(world, { x: sp.x, z: sp.z, yaw: sp.yaw, speed: 6, color: COLORS.parked.concat(COLORS.ai)[k % 18], model: pickModel(k + 3), name: 'traffic', detail: 'std' });
+      for (let k = 0; k < nTraffic; k++) {
+        const sp = city.spawnSpot([player.pos], 30);
+        if (!sp) break;
+        const car = city.makeCar(sp, k);
+        ais.push(new TrafficDriver(car, city, { from: sp.A, dir: sp.d, s: sp.s, lane: sp.lane, others: all }));
+      }
+      city.drivers = ais;
+      city.cars = world.bodies.filter((b) => b.car).map((b) => b.car);
+      city.towing = !mp; // offline, wrecked traffic gets towed away (out of sight) and replaced
+      return { player, ais, goal: 'city', city };
+    },
+  },
 ];

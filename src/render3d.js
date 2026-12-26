@@ -1,6 +1,7 @@
 // three.js renderer: rigged car bodies deformed by the soft-body nodes, plus optional wire overlay.
 import * as THREE from '../vendor/three/three.min.js';
 import { skinWeights, skin, DETACHABLE as DETACH_PARTS } from './models.js';
+import { CityView } from './cityview.js';
 
 const BOLT = new THREE.Color('#ffd23f');
 const HOT = new THREE.Color('#ff3b2f');
@@ -227,6 +228,12 @@ const STATIC_MAT = {
   road: new THREE.MeshStandardMaterial({ color: '#3b3e44', roughness: 0.95 }),
   hill: new THREE.MeshStandardMaterial({ color: '#7d7466', roughness: 0.95 }),
   hazard: new THREE.MeshStandardMaterial({ color: '#f2b81b', roughness: 0.6 }),
+  // city
+  sidewalk: new THREE.MeshStandardMaterial({ color: '#aeaaa2', roughness: 0.9 }),
+  fountain: new THREE.MeshStandardMaterial({ color: '#c8c2b4', roughness: 0.8 }),
+  concrete: new THREE.MeshStandardMaterial({ color: '#9d9b95', roughness: 0.9 }),
+  canopy: new THREE.MeshStandardMaterial({ color: '#f0efe9', roughness: 0.6 }),
+  dirt: new THREE.MeshStandardMaterial({ color: '#7d6549', roughness: 1 }),
 };
 
 export class Renderer {
@@ -357,6 +364,7 @@ export class Renderer {
     const byKind = new Map(), edges = [], stripes = [];
     for (const cv of world.convexes) {
       if (walls && cv.kind.startsWith('barrier')) continue;
+      if (cv.kind === 'building') continue; // the city draws its own, with windows
       const g = convexGeometry(cv);
       const k = STATIC_MAT[cv.kind] ? cv.kind : 'block';
       if (!byKind.has(k)) byKind.set(k, { pos: [], nrm: [] });
@@ -403,6 +411,8 @@ export class Renderer {
       }
     }
     if (world.road) grp.add(roadMesh(world.road));
+    this.cityView = world.city ? new CityView(world.city, world) : null;
+    if (this.cityView) grp.add(this.cityView.group);
     this.scene.add(grp);
     this.world = world;
   }
@@ -690,6 +700,7 @@ export class Renderer {
 
   draw(world, cars, particles, opts = {}) {
     if (world !== this.world) this.buildWorld(world);
+    if (this.cityView) this.cityView.update();
     for (const car of cars) {
       let v = this.carViews.get(car);
       if (!v) { v = this.makeCar(car); this.carViews.set(car, v); }
@@ -737,6 +748,8 @@ export class Renderer {
         Z[n] = p.size * (1 + p.grow * t);
         if (p.kind === 'debris') {
           C.set([p.shade, p.shade, p.shade * 1.05, Math.min(1, (1 - t) * 4)], n * 4); X[n] = 0;
+        } else if (p.kind === 'water') {
+          C.set([0.72, 0.84, 0.95, 0.55 * Math.min(1, p.life * 10) * (1 - t)], n * 4); X[n] = 1;
         } else {
           const fade = Math.min(1, p.life * 8) * (1 - t);
           const a = p.kind === 'wreck' ? 0.6 : p.kind === 'smoke' ? 0.5 : 0.42;

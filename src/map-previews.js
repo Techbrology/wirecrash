@@ -15,6 +15,7 @@ const ARENA_BOUNDS = {
   headon: [-35, 35, -85, 135],
   ramp: [-45, 45, -130, 150],
   derby: [-48, 48, -48, 48],
+  city: [-172, 172, -172, 172],
 };
 
 function sceneFor(index) {
@@ -139,6 +140,7 @@ function drawStatic(g, scene, xf, k) {
   const colors = {
     ramp: '#b96b36', hazard: '#d64b38', pillar: '#778598', block: '#536274',
     barrierA: '#9aa8b5', barrierB: '#c87562', hill: '#263440', road: '#1b2834',
+    sidewalk: '#26323f', building: '#5f7288', fountain: '#4d7fa6', concrete: '#6c7888', canopy: '#8d9aa8', dirt: '#6b5641',
   };
   const shapes = scene.convexes
     .filter((cv) => !isBoundary(cv, scene.key))
@@ -149,7 +151,7 @@ function drawStatic(g, scene, xf, k) {
     if (h.length < 3) continue;
     path(g, h, xf, true);
     g.fillStyle = colors[cv.kind] || '#536274';
-    g.globalAlpha = cv.kind === 'block' ? 0.72 : 0.9;
+    g.globalAlpha = cv.kind === 'block' || cv.kind === 'building' ? 0.72 : 0.9;
     g.fill();
     g.globalAlpha = 1;
     g.strokeStyle = cv.kind === 'ramp' ? '#f1a45e' : cv.kind === 'hazard' ? '#ff8a68' : '#a5b4c4';
