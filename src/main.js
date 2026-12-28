@@ -63,7 +63,7 @@ function load(i) {
   const world = new World();
   PLAYER.color = net ? PLAYER_COLORS[net.slot % PLAYER_COLORS.length] : pickedColor;
   const res = SCENARIOS[S.scen].build(world, net ? net.buildOpts() : null);
-  for (const a of res.ais) a.car.isAI = true;
+  for (const a of res.ais) if (a.car) a.car.isAI = true;
   S.world = world;
   S.player = res.player;
   S.ais = res.ais;
@@ -441,13 +441,21 @@ function tick(dt, realDt = dt) {
 function updateCity(dt) {
   const city = S.city;
   city.update(dt, S.cars.filter((c) => c === S.player || c.human));
-  for (const [old, car] of city.swaps) {
-    const i = S.cars.indexOf(old);
-    if (i >= 0) S.cars[i] = car; else S.cars.push(car);
-    car.isAI = true;
+  // traffic cars turning real (near you) or going back to ghosts
+  const T = city.traffic;
+  if (T && (T.added.length || T.removed.length)) {
+    const gone = new Set(T.removed);
+    S.cars = S.cars.filter((c) => !gone.has(c));
+    for (const car of T.added) if (!S.cars.includes(car)) { car.isAI = true; car.setSoftness(SOFTNESS.value); S.cars.push(car); }
+    T.added.length = 0; T.removed.length = 0;
   }
-  city.swaps.length = 0;
-  for (const e of city.events) if (e.type === 'redlight' && e.car === S.player) flashHint('Ran a red light!');
+  for (const e of city.events) {
+    if (e.type === 'redlight' && e.car === S.player) flashHint('Ran a red light!');
+    if (e.type === 'honk') {
+      const d = Math.hypot(e.x - S.player.pos.x, e.z - S.player.pos.z);
+      if (d < 70) sound.horn(Math.min(1, 12 / Math.max(6, d)), e.long);
+    }
+  }
   city.events.length = 0;
   const pe = city.props.events;
   for (const e of pe) {
@@ -869,7 +877,7 @@ function frame(now) {
   }
   if (S.net) S.net.postFrame(real);
   updateCamera(real);
-  renderer.draw(S.world, S.started ? S.cars : [S.player], S.particles, { player: S.player, fx: S.fx });
+  renderer.draw(S.world, S.started ? (S.city && S.city.traffic ? S.cars.concat(S.city.traffic.dormant) : S.cars) : [S.player], S.particles, { player: S.player, fx: S.fx });
   updateHUD(real);
   updateLabels();
   const p = S.player;

@@ -69,6 +69,24 @@ export class Sound {
     this.engGain.gain.setTargetAtTime(0.035 + throttle * 0.05, t, 0.1);
   }
 
+  // a car horn: two detuned reeds a third apart, through a little box resonance
+  horn(level = 1, long = false) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx, t = ctx.currentTime, dur = long ? 0.9 : 0.3;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.16 * level, t + 0.02);
+    g.gain.setValueAtTime(0.16 * level, t + dur);
+    g.gain.linearRampToValueAtTime(0, t + dur + 0.05);
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 1.2;
+    bp.connect(g); g.connect(this.master);
+    const base = 400 + Math.random() * 60;
+    for (const f of [base, base * 1.26]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+      o.connect(bp); o.start(t); o.stop(t + dur + 0.08);
+    }
+  }
+
   crash(intensity, timeScale = 1) {
     if (!this.ctx || intensity < 0.05) return;
     const now = this.ctx.currentTime;

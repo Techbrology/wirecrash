@@ -410,27 +410,11 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
     return u < 10 ? 'g' : u < 13 ? 'y' : 'r';
   };
 
-  city.swaps = [];
   city.update = (dt, humans = []) => {
     city.time += dt;
-    city.cars = world.bodies.filter((b) => b.car).map((b) => b.car);
     props.update(dt);
-    // wrecked traffic is towed once nobody's around to see it, and a fresh car joins somewhere else
-    if (city.towing && city.drivers) for (const drv of city.drivers) {
-      if (!drv.wrecked) continue;
-      drv.towT = (drv.towT || 0) + dt;
-      const old = drv.car;
-      const far = humans.every((h) => (h.pos.x - old.pos.x) ** 2 + (h.pos.z - old.pos.z) ** 2 > 85 * 85);
-      if (drv.towT < 5 || !far) continue;
-      const sp = city.spawnSpot(humans.map((h) => h.pos), 85);
-      if (!sp) continue;
-      const mine = new Set([old.body]);
-      for (const p of Object.values(old.parts)) if (p.detachedBody) mine.add(p.detachedBody);
-      world.bodies = world.bodies.filter((b) => !mine.has(b));
-      const car = city.makeCar(sp, Math.floor(Math.random() * 40));
-      drv.reset(car, sp);
-      city.swaps.push([old, car]);
-    }
+    // traffic: which cars are real and which are ghosts, wrecks, towing (traffic.js)
+    if (city.traffic) city.traffic.update(dt, humans);
     // a knocked-down signal takes the intersection out: lights flash yellow, everyone treats it as a stop
     for (const I of city.inters.values()) if (!I.out && I.signals.some((p) => p.smashed)) I.out = true;
     city.stats.smashed = props.smashed;
@@ -460,6 +444,25 @@ const TURN_V = { right: 5.5, left: 7.5 };
 const A_BRAKE = 3.6;      // comfortable braking (m/s^2)
 const A_STOP = 5.5;       // the most it will use for a light
 
+// who's driving: each traffic car gets one of these (w = how common)
+//  vmax: share of the speed limit; gap: following time gap (s); acc: how hard it pulls away (m/s^2);
+//  react: seconds to get going when the way clears; yellow: what it does at a yellow light;
+//  halt: seconds stopped at a stop sign (roll: doesn't quite stop); turn: corner speed; leftGap: how far
+//  away an oncoming car has to be before it turns left across it; patience: seconds stuck behind
+//  something before it goes round; honk: how likely it leans on the horn
+export const PERSONALITIES = {
+  calm:       { w: 0.32, vmax: [0.88, 1.0], gap: 1.6, acc: 1.9, react: [0.6, 1.1], yellow: 'stop', halt: 1.0, roll: false, turn: 1.0, leftGap: 40, patience: 8, honk: 0.05 },
+  normal:     { w: 0.33, vmax: [0.98, 1.1], gap: 1.2, acc: 2.5, react: [0.4, 0.8], yellow: 'judge', halt: 0.8, roll: false, turn: 1.05, leftGap: 36, patience: 6, honk: 0.3 },
+  aggressive: { w: 0.15, vmax: [1.15, 1.32], gap: 0.7, acc: 3.6, react: [0.15, 0.4], yellow: 'go', halt: 0.2, roll: true, turn: 1.2, leftGap: 24, patience: 2.5, honk: 1 },
+  timid:      { w: 0.12, vmax: [0.72, 0.85], gap: 2.3, acc: 1.4, react: [0.8, 1.4], yellow: 'stop', halt: 1.8, roll: false, turn: 0.85, leftGap: 52, patience: 12, honk: 0 },
+  distracted: { w: 0.08, vmax: [0.95, 1.1], gap: 1.0, acc: 2.2, react: [1.6, 3.2], yellow: 'judge', halt: 0.6, roll: false, turn: 1.0, leftGap: 34, patience: 7, honk: 0.1 },
+};
+export function pickPersonality(rnd = Math.random) {
+  let r = rnd();
+  for (const [k, p] of Object.entries(PERSONALITIES)) { if ((r -= p.w) <= 0) return k; }
+  return 'normal';
+}
+
 function turnOf(d1, d2) {
   if (same(d1, d2)) return 'straight';
   const r = rightOf(d1);
@@ -468,32 +471,53 @@ function turnOf(d1, d2) {
   return 'uturn';
 }
 
+// A traffic driver. It drives a real car (`live`) near the players; further away it's a "ghost": no
+// physics, it just moves along its lane path with the same rules (lights, signs, the car ahead) and
+// is drawn as a cheap copy. `g` is the ghost's state, shaped like a car's (pos, vel, f, r, speed).
 export class TrafficDriver {
   constructor(car, city, o = {}) {
     this.car = car;
+    this.live = !!car;
     this.city = city;
     this.rnd = o.rnd || Math.random;
-    this.vmax = o.vmax ?? CITY.vmax * (0.85 + this.rnd() * 0.25);
+    this.kind = o.kind || pickPersonality(this.rnd);
+    const p = (this.p = PERSONALITIES[this.kind]);
+    const lerp = (a) => a[0] + this.rnd() * (a[1] - a[0]);
+    this.vmax = o.vmax ?? CITY.vmax * lerp(p.vmax);
+    this.react = lerp(p.react);
+    this.model = o.model || (car && car.model) || null;
+    this.color = o.color || (car && car.color) || '#888';
     this.pref = this.rnd() < 0.5 ? 0 : 1;   // lane it keeps going straight
     this.others = o.others || (() => []);
     this.pts = []; this.idx = 0;
     this.reverseT = 0; this.stuck = 0; this.flipT = 0; this.wreckT = 0;
     this.wrecked = false; this.halted = null; this.commit = null;
-    if (o.from) this.plan(o.from, o.dir, o.s ?? 20, o.lane);
+    this.launchT = 0; this.prevTarget = 0; this.shockT = 0; this.honkT = 0; this.humanBlockT = 0;
+    this.g = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, f: { x: 0, y: 0, z: 1 }, r: { x: -1, y: 0, z: 0 }, u: { x: 0, y: 1, z: 0 }, speed: 0, speedAbs: 0, yaw: 0, ghost: true };
+    this.gs = 0; this.ga = 0; this.off = { x: 0, z: 0 };
+    if (o.from) {
+      this.plan(o.from, o.dir, o.s ?? 20, o.lane);
+      if (!car) { this.g.speed = o.speed ?? 0; this.ghostPose(0); }
+    }
   }
+
+  // what the others see: the car, or the ghost
+  get me() { return this.live ? this.car : this.g; }
 
   // a fresh car takes over this driver (towing)
   reset(car, sp) {
-    this.car = car;
-    this.wrecked = false; this.towT = 0; this.wreckT = 0; this.flipT = 0; this.stuck = 0; this.reverseT = 0; this.blockedT = 0;
+    this.car = car; this.live = !!car;
+    this.wrecked = false; this.towT = 0; this.wreckT = 0; this.flipT = 0; this.stuck = 0; this.reverseT = 0; this.blockedT = 0; this.lostT = 0;
+    this.launchT = 0; this.shockT = 0;
     this.plan(sp.A, sp.d, sp.s, sp.lane);
+    if (!car) { this.gs = 6; this.g.speed = 4; this.off.x = this.off.z = 0; this.ghostPose(0); }
   }
 
   // start on the street from intersection `A` heading `d`, s m along it
   plan(A, d, s, lane) {
     const city = this.city;
     this.route = [A, city.inter(A.i + d[0], A.j + d[1])];
-    this.pts = []; this.idx = 0; this.halted = null; this.commit = null;
+    this.pts = []; this.idx = 0; this.halted = null; this.commit = null; this.gs = 0;
     this.chooseNext(); this.chooseNext();
     const turn = this.turnAt(1);
     this.lane = lane ?? this.laneFor(turn);
@@ -540,7 +564,7 @@ export class TrafficDriver {
     let K;
     if (turn === 'straight') K = [(P0[0] + P2[0]) / 2, (P0[1] + P2[1]) / 2];
     else { const t = (P2[0] - P0[0]) * d[0] + (P2[1] - P0[1]) * d[1]; K = [P0[0] + d[0] * t, P0[1] + d[1] * t]; }
-    const v = turn === 'straight' ? this.vmax : TURN_V[turn] || 5;
+    const v = turn === 'straight' ? this.vmax : (TURN_V[turn] || 5) * this.p.turn;
     const nSeg = turn === 'straight' ? 8 : 10;
     for (let k = 1; k <= nSeg; k++) {
       const t = k / nSeg, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t;
@@ -563,9 +587,9 @@ export class TrafficDriver {
     if (this.idx > 60) { P.splice(0, this.idx - 2); this.idx = 2; }
   }
 
-  // knocked off the route: pick up the nearest lane going roughly our way
+  // knocked off the route (or going round something): pick up the nearest lane going roughly our way
   replan(otherLane = false) {
-    const c = this.car, city = this.city;
+    const c = this.me, city = this.city;
     let best = null, bc = Infinity;
     for (const A of city.inters.values()) for (const d of city.neighbors(A)) {
       const s = (c.pos.x - A.x) * d[0] + (c.pos.z - A.z) * d[1];
@@ -578,17 +602,27 @@ export class TrafficDriver {
         if (cost < bc) { bc = cost; best = { A, d, s, lane }; }
       }
     }
-    if (best) this.plan(best.A, best.d, best.s + 6, otherLane ? 1 - best.lane : best.lane);
+    if (!best) return;
+    const ox = c.pos.x, oz = c.pos.z;
+    this.plan(best.A, best.d, best.s + 6, otherLane ? 1 - best.lane : best.lane);
+    if (!this.live) {
+      // a ghost slides across to its new lane rather than jumping
+      this.ghostPose(0);
+      this.off.x += ox - this.g.pos.x; this.off.z += oz - this.g.pos.z;
+      this.ghostPose(0);
+    }
   }
 
   // anyone in the intersection box, or coming at it fast (except from behind us)
   boxBusy(I, d, onlyOncoming) {
-    const me = this.car;
+    const me = this.me;
     for (const o of this.others()) {
       if (o === me) continue;
-      const rx = o.pos.x - I.x, rz = o.pos.z - I.z, dist = Math.hypot(rx, rz);
+      const rx = o.pos.x - I.x, rz = o.pos.z - I.z;
+      if (Math.abs(rx) > 60 || Math.abs(rz) > 60) continue;
+      const dist = Math.hypot(rx, rz);
       if (Math.abs(rx) < HW + 1 && Math.abs(rz) < HW + 1) { if (o.speedAbs > 0.5 || dist < HW) return true; continue; }
-      if (dist > 38) continue;
+      if (dist > (onlyOncoming ? this.p.leftGap : 38)) continue;
       const vin = -(o.vel.x * rx + o.vel.z * rz) / dist;
       if (vin < 2.5) continue;
       const along = rx * d[0] + rz * d[1];
@@ -599,13 +633,128 @@ export class TrafficDriver {
     return false;
   }
 
+  // how fast it wants to go now: the route's limits and curves, lights and signs, the car ahead
+  speedTarget(c, sNow, v) {
+    const P = this.pts;
+    let target = this.vmax, stopNear = false, blocked = false, ahead = null;
+    for (let j = this.idx; j < P.length; j++) {
+      const dist = P[j].s - sNow;
+      if (dist > 60) break;
+      const allowed = Math.sqrt(P[j].v * P[j].v + 2 * A_BRAKE * Math.max(0, dist));
+      if (allowed < target) target = allowed;
+      const st = P[j].stop;
+      if (st && dist > -1) {
+        if (dist < 45) stopNear = true;
+        const stopAt = dist - 2.6; // the front bumper at the line
+        if (this.mustStop(st, stopAt, v)) target = Math.min(target, Math.sqrt(2 * A_STOP * Math.max(0, stopAt - 0.5)) * (stopAt < 0.5 ? 0 : 1));
+        break;
+      }
+    }
+    // the car ahead: settle at a gap that grows with speed (each driver has their own idea of how big)
+    for (const o of this.others()) {
+      if (o === c) continue;
+      const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z;
+      if (Math.abs(rx) > 40 || Math.abs(rz) > 40) continue;
+      const fa = rx * c.f.x + rz * c.f.z;
+      if (fa <= 0 || fa > 9 + v * 1.8) continue;
+      const lat = rx * c.r.x + rz * c.r.z;
+      if (Math.abs(lat) > 2.1) continue;
+      const ov = Math.max(0, o.vel.x * c.f.x + o.vel.z * c.f.z);
+      const want = 6.2 + this.p.gap * ov;
+      const fv = Math.max(0, Math.min(ov + (fa - want) * 0.6, Math.sqrt(ov * ov + 2 * A_STOP * Math.max(0, fa - 6.2))));
+      if (fv < target) { target = fv; blocked = fa < 9 + this.p.gap * 2; ahead = o; }
+    }
+    return { target, stopNear, blocked, ahead };
+  }
+
+  // after a stop, it takes a moment to react when the way clears (a queue pulls away one car at a time)
+  launch(target, v, dt) {
+    if (v < 0.4 && this.prevTarget < 0.6 && target > 1.2) this.launchT = this.react;
+    this.prevTarget = target;
+    if (this.launchT > 0) { this.launchT -= dt; return 0; }
+    return target;
+  }
+
+  // honk at whoever's in the way (only matters near players: it's a sound)
+  honk(dt, ahead, v) {
+    this.honkT -= dt;
+    const human = ahead && !ahead.ghost && ahead.isAI !== true && ahead.name !== 'traffic' && ahead.name !== 'parked';
+    this.humanBlockT = human && v < 1 ? this.humanBlockT + dt : 0;
+    if (this.honkT <= 0 && this.humanBlockT > this.p.patience * 0.5 && this.rnd() < this.p.honk) {
+      this.city.events.push({ type: 'honk', x: this.me.pos.x, z: this.me.pos.z, long: this.kind === 'aggressive' });
+      this.honkT = 3 + this.rnd() * 4;
+    }
+  }
+
   update(dt) {
-    const c = this.car, ctrl = c.ctrl;
     this.dt = dt;
+    if (this.live) this.updateCar(dt); else this.updateGhost(dt);
+  }
+
+  // ---- as a ghost: along the path, no physics ----
+  pathAt(s) {
+    const P = this.pts;
+    if (!P.length) return { x: this.g.pos.x, z: this.g.pos.z };
+    let i = Math.max(0, Math.min(this.idx, P.length - 1));
+    while (i > 0 && P[i].s > s) i--;
+    while (i < P.length - 2 && P[i + 1].s <= s) i++;
+    const a = P[i], b = P[Math.min(P.length - 1, i + 1)];
+    const t = b.s > a.s ? Math.max(0, Math.min(1, (s - a.s) / (b.s - a.s))) : 0;
+    return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+  }
+
+  ghostPose(dt) {
+    const g = this.g, P = this.pts;
+    while (this.idx < P.length - 2 && P[this.idx + 1].s <= this.gs) this.idx++;
+    const p = this.pathAt(this.gs), q1 = this.pathAt(this.gs - 1.5), q2 = this.pathAt(this.gs + 1.5);
+    const yaw = Math.atan2(q2.x - q1.x, q2.z - q1.z);
+    const k = Math.exp(-dt / 0.9);
+    this.off.x *= k; this.off.z *= k;
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    g.yaw = yaw;
+    g.f.x = s; g.f.z = c; g.r.x = -c; g.r.z = s;
+    g.pos.x = p.x + this.off.x; g.pos.z = p.z + this.off.z;
+    g.vel.x = s * g.speed; g.vel.z = c * g.speed;
+    g.speedAbs = g.speed;
+  }
+
+  updateGhost(dt) {
+    const g = this.g;
+    if (this.wrecked) { g.speed = 0; g.speedAbs = 0; g.vel.x = g.vel.z = 0; return; }
+    if (!this.pts.length) this.replan();
+    this.extend();
+    const v = g.speed;
+    const T = this.speedTarget(g, this.gs, v);
+    const target = this.launch(T.target, v, dt);
+    // pull away gently (each driver as hard as they like), brake as hard as it takes; no sudden jolts
+    const want = target > v ? Math.min(this.p.acc * (1 - 0.5 * (v / (this.vmax + 1)) ** 2), (target - v) * 1.2) : Math.max(-A_STOP * 1.6, (target - v) * 2.2);
+    this.ga = want > this.ga ? Math.min(want, this.ga + 5 * dt) : Math.max(want, this.ga - 14 * dt);
+    g.speed = Math.max(0, v + this.ga * dt);
+    if (target < 0.05 && g.speed < 0.3) { g.speed = 0; this.ga = Math.min(this.ga, 0); }
+    this.gs += g.speed * dt;
+    this.ghostPose(dt);
+    // stuck behind something: go round it
+    this.blockedT = T.blocked && g.speed < 0.6 && (!T.stopNear || T.ahead && T.ahead.speedAbs < 0.2) ? (this.blockedT || 0) + dt : 0;
+    const wait = T.stopNear ? Math.max(12, this.p.patience * 2) : this.p.patience;
+    if (this.blockedT > wait) { this.blockedT = 0; this.replan(true); }
+    // not getting anywhere for a long time (gridlock, a wreck in the way): the manager moves it elsewhere
+    this.lostT = g.speed < 0.3 ? (this.lostT || 0) + dt : 0;
+  }
+
+  // ---- driving a real car ----
+  updateCar(dt) {
+    const c = this.car, ctrl = c.ctrl;
     ctrl.handbrake = 0; ctrl.boost = 0; ctrl.lift = 0;
     // wrecked: sit there with the hazards on
     this.flipT = c.u.y < 0.35 ? this.flipT + dt : 0;
-    if (!this.wrecked && (c.integrity() < 0.35 || this.flipT > 2.5 || this.wreckT > 25)) { this.wrecked = true; this.city.stats.wrecked++; }
+    const integ = c.integrity();
+    if (!this.wrecked && (integ < 0.35 || this.flipT > 2.5 || this.wreckT > 25)) { this.wrecked = true; this.city.stats.wrecked++; }
+    // a fresh dent: it stops dead for a few seconds (and some drivers let you know about it)
+    if (this.integ != null && this.integ - integ > 0.015 && !this.wrecked) {
+      this.shockT = 2 + this.rnd() * 3;
+      if (this.rnd() < this.p.honk + 0.2) { this.city.events.push({ type: 'honk', x: c.pos.x, z: c.pos.z, long: true }); this.honkT = 4; }
+    }
+    this.integ = integ;
     if (this.wrecked) { ctrl.throttle = 0; ctrl.brake = 0; ctrl.handbrake = 1; ctrl.steer = 0; return; }
     if (!this.pts.length) this.replan();
     this.extend();
@@ -620,6 +769,7 @@ export class TrafficDriver {
     }
     const p0 = P[this.idx], p1 = P[Math.min(P.length - 1, this.idx + 1)];
     const sNow = p0.s + Math.max(0, Math.min(1, t)) * (p1.s - p0.s);
+    this.gs = sNow;
     const offX = c.pos.x - (p0.x + (p1.x - p0.x) * Math.max(0, Math.min(1, t))), offZ = c.pos.z - (p0.z + (p1.z - p0.z) * Math.max(0, Math.min(1, t)));
     if (Math.hypot(offX, offZ) > 7) { this.replan(); return; }
     const v = Math.max(0, c.speed);
@@ -640,36 +790,13 @@ export class TrafficDriver {
     }
     ctrl.steer = Math.max(-1, Math.min(1, ang * 2.4 - c.toeBias() / c.steerLock()));
 
-    // speed: curves and the route's limits ahead
-    let target = this.vmax, stopNear = false;
-    for (let j = this.idx; j < P.length; j++) {
-      const dist = P[j].s - sNow;
-      if (dist > 60) break;
-      const allowed = Math.sqrt(P[j].v * P[j].v + 2 * A_BRAKE * Math.max(0, dist));
-      if (allowed < target) target = allowed;
-      const st = P[j].stop;
-      if (st && dist > -1) {
-        if (dist < 45) stopNear = true;
-        const stopAt = dist - 2.6; // the front bumper at the line
-        if (this.mustStop(st, stopAt, v)) target = Math.min(target, Math.sqrt(2 * A_STOP * Math.max(0, stopAt - 0.5)) * (stopAt < 0.5 ? 0 : 1));
-        break;
-      }
-    }
-    // the car ahead
-    let blocked = false;
-    for (const o of this.others()) {
-      if (o === c) continue;
-      const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z;
-      const fa = rx * c.f.x + rz * c.f.z;
-      if (fa <= 0 || fa > 9 + v * 1.8) continue;
-      const lat = rx * c.r.x + rz * c.r.z;
-      if (Math.abs(lat) > 2.1) continue;
-      const ov = Math.max(0, o.vel.x * c.f.x + o.vel.z * c.f.z);
-      const fv = Math.sqrt(ov * ov + 2 * A_STOP * Math.max(0, fa - 6.5));
-      if (fv < target) { target = fv; blocked = fa < 9; }
-    }
+    const T = this.speedTarget(c, sNow, v);
+    let target = this.launch(T.target, v, dt);
+    if (this.shockT > 0) { this.shockT -= dt; target = 0; }
+    this.honk(dt, T.ahead, v);
 
-    if (v < target - 0.4) { ctrl.throttle = Math.abs(ang) > 0.8 ? 0.45 : target - v > 4 ? 0.9 : 0.55; ctrl.brake = 0; }
+    const punch = Math.min(1, this.p.acc / 2.5);
+    if (v < target - 0.4) { ctrl.throttle = (Math.abs(ang) > 0.8 ? 0.45 : target - v > 4 ? 0.9 : 0.55) * punch; ctrl.brake = 0; }
     else if (v > target + 0.8) { ctrl.throttle = 0; ctrl.brake = Math.min(1, (v - target) / 4); }
     else { ctrl.throttle = target < 0.3 ? 0 : 0.25; ctrl.brake = target < 0.3 ? 0.6 : 0; }
     if (target < 0.3 && v < 0.6) { ctrl.handbrake = 1; ctrl.throttle = 0; }
@@ -678,29 +805,35 @@ export class TrafficDriver {
     if (target > 3 && c.speedAbs < 0.8) this.stuck += dt; else this.stuck = Math.max(0, this.stuck - dt);
     if (this.stuck > 2.5) { this.reverseT = 1.3; this.stuck = 0; }
     // stopped behind something that isn't a queue at a light: go round it in the other lane
-    this.blockedT = blocked && !stopNear && c.speedAbs < 0.6 ? (this.blockedT || 0) + dt : 0;
-    if (this.blockedT > 6) { this.blockedT = 0; this.replan(true); }
+    this.blockedT = T.blocked && c.speedAbs < 0.6 && (!T.stopNear || T.ahead && T.ahead.speedAbs < 0.2) ? (this.blockedT || 0) + dt : 0;
+    const wait = T.stopNear ? Math.max(12, this.p.patience * 2) : this.p.patience;
+    if (this.blockedT > wait) { this.blockedT = 0; this.replan(true); }
     // not getting anywhere for ages: counts as wrecked (it gets towed)
-    this.wreckT = c.speedAbs < 0.5 && (target > 3 || this.blockedT > 0) ? this.wreckT + dt : 0;
+    this.wreckT = c.speedAbs < 0.5 && (target > 3 || this.blockedT > 0) && this.shockT <= 0 ? this.wreckT + dt : 0;
   }
 
   mustStop(st, dist, v) {
-    const I = st.inter, city = this.city, axis = st.d[0] ? 0 : 1;
+    const I = st.inter, city = this.city, axis = st.d[0] ? 0 : 1, p = this.p;
     if (this.commit === st) return false;
     if (dist < -0.5) return false;
     const go = () => { if (dist < 6) this.commit = st; return false; };
     // a stop sign (or a dead signal): stop at the line, then go when it's clear
     const stopSign = (I.kind === 'tee' && axis !== I.ringAxis) || (I.kind === 'signal' && I.out);
     if (stopSign) {
-      if (this.halted !== st) { if (dist < 1.5 && v < 1) { this.halted = st; this.haltT = 0; } return true; }
+      if (this.halted !== st) { if (dist < 1.5 && v < (p.roll ? 2.5 : 1)) { this.halted = st; this.haltT = 0; } return true; }
       this.haltT += this.dt || 1 / 60;
-      if (this.haltT > 0.8 && !this.boxBusy(I, st.d, false)) return go();
+      if (this.haltT > p.halt && !this.boxBusy(I, st.d, false)) return go();
       return true;
     }
     if (I.kind === 'signal') {
       const s = city.signal(I, axis);
       if (s === 'r') return dist > -0.5;
-      if (s === 'y') { if (dist > (v * v) / (2 * A_STOP) + 1) return true; return go(); }
+      if (s === 'y') {
+        // timid and calm drivers brake for it if they can; the aggressive put their foot down
+        const limit = p.yellow === 'stop' ? (v * v) / (2 * A_STOP * 1.25) + 0.5 : p.yellow === 'go' ? Math.max((v * v) / (2 * A_STOP) + 1, v * 3.2) : (v * v) / (2 * A_STOP) + 1;
+        if (dist > limit) return true;
+        return go();
+      }
       if (st.turn === 'left' && this.boxBusy(I, st.d, true)) return dist < 25;
       return go();
     }

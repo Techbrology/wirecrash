@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three/three.min.js';
 import { skinWeights, skin, DETACHABLE as DETACH_PARTS } from './models.js';
 import { CityView } from './cityview.js';
+import { GhostView } from './ghostview.js';
 
 const BOLT = new THREE.Color('#ffd23f');
 const HOT = new THREE.Color('#ff3b2f');
@@ -426,6 +427,9 @@ export class Renderer {
     if (world.road) grp.add(roadMesh(world.road));
     this.cityView = world.city ? new CityView(world.city, world) : null;
     if (this.cityView) grp.add(this.cityView.group);
+    const tr = world.city && world.city.traffic;
+    this.ghostView = tr && tr.ghosts ? new GhostView(this, tr) : null;
+    if (this.ghostView) grp.add(this.ghostView.group);
     this.scene.add(grp);
     this.world = world;
   }
@@ -518,9 +522,9 @@ export class Renderer {
         mesh.castShadow = !glass; mesh.receiveShadow = true;
         // culled against a sphere kept up to date each frame (updateCar), in the main view and the shadow pass
         mesh.frustumCulled = true;
-        g.boundingSphere = part ? new THREE.Sphere() : v.sphere;
+        g.boundingSphere = v.sphere; // a bolted-on part goes with the car; once torn off it gets its own (updateCar)
         v.group.add(mesh);
-        const ch = { src: c, sk, mesh, pos, nodes, part, glass, watch: null, broken: false };
+        const ch = { src: c, sk, mesh, pos, nodes, part, glass, watch: null, broken: false, own: part ? new THREE.Sphere() : null };
         if (glass) ch.watch = glassWatch(car, sk);
         v.chunks.push(ch);
       }
@@ -625,8 +629,10 @@ export class Renderer {
     // torn-off panels carry their own sphere; a car off screen and out of the shadow area isn't re-skinned
     let seen = this.sees(v.sphere);
     for (const ch of v.chunks) {
-      if (!ch.part || ch.part.attached || ch.broken) continue;
-      const S = ch.mesh.geometry.boundingSphere, N = ch.part.nodes;
+      if (!ch.part || ch.broken) continue;
+      if (ch.part.gone) { ch.broken = true; ch.mesh.visible = false; continue; }
+      if (ch.part.attached) { ch.mesh.geometry.boundingSphere = v.sphere; continue; }
+      const S = (ch.mesh.geometry.boundingSphere = ch.own), N = ch.part.nodes;
       let x = 0, y = 0, z = 0;
       for (const n of N) { x += n.x; y += n.y; z += n.z; }
       S.center.set(x / N.length, y / N.length, z / N.length);
@@ -741,6 +747,7 @@ export class Renderer {
   draw(world, cars, particles, opts = {}) {
     if (world !== this.world) this.buildWorld(world);
     if (this.cityView) this.cityView.update();
+    if (this.ghostView) this.ghostView.update();
     for (const car of cars) {
       let v = this.carViews.get(car);
       if (!v) { v = this.makeCar(car); this.carViews.set(car, v); }
