@@ -452,8 +452,8 @@ const A_STOP = 5.5;       // the most it will use for a light
 //  something before it goes round; honk: how likely it leans on the horn
 export const PERSONALITIES = {
   calm:       { w: 0.32, vmax: [0.88, 1.0], gap: 1.6, acc: 1.9, react: [0.6, 1.1], yellow: 'stop', halt: 1.0, roll: false, turn: 1.0, leftGap: 40, patience: 8, honk: 0.05 },
-  normal:     { w: 0.33, vmax: [0.98, 1.1], gap: 1.2, acc: 2.5, react: [0.4, 0.8], yellow: 'judge', halt: 0.8, roll: false, turn: 1.05, leftGap: 36, patience: 6, honk: 0.3 },
-  aggressive: { w: 0.15, vmax: [1.15, 1.32], gap: 0.7, acc: 3.6, react: [0.15, 0.4], yellow: 'go', halt: 0.2, roll: true, turn: 1.2, leftGap: 24, patience: 2.5, honk: 1 },
+  normal:     { w: 0.40, vmax: [0.98, 1.1], gap: 1.2, acc: 2.5, react: [0.4, 0.8], yellow: 'judge', halt: 0.8, roll: false, turn: 1.05, leftGap: 36, patience: 6, honk: 0.3 },
+  aggressive: { w: 0.08, vmax: [1.05, 1.15], gap: 1.0, acc: 2.9, react: [0.25, 0.5], yellow: 'judge', halt: 0.4, roll: false, turn: 1.08, leftGap: 32, patience: 4, honk: 0.7 },
   timid:      { w: 0.12, vmax: [0.72, 0.85], gap: 2.3, acc: 1.4, react: [0.8, 1.4], yellow: 'stop', halt: 1.8, roll: false, turn: 0.85, leftGap: 52, patience: 12, honk: 0 },
   distracted: { w: 0.08, vmax: [0.95, 1.1], gap: 1.0, acc: 2.2, react: [1.6, 3.2], yellow: 'judge', halt: 0.6, roll: false, turn: 1.0, leftGap: 34, patience: 7, honk: 0.1 },
 };
