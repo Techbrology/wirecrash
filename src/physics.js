@@ -265,6 +265,26 @@ export class World {
     });
   }
 
+  // height of the highest surface under (x, z) at or below `maxY` (the ground is 0): for putting a car back
+  // on whatever it was on (a roof, a ramp, a deck) rather than dropping it to the street
+  surfaceAt(x, z, maxY = Infinity) {
+    if (!this._grid) this.buildGrid();
+    const l = this._grid.get(Math.floor(x / this._cs) * 100003 + Math.floor(z / this._cs)) || [];
+    let best = 0;
+    for (const cv of l) {
+      let top = Infinity, bottom = -Infinity, inside = true;
+      for (const p of cv.planes) {
+        const rest = p.d - p.x * x - p.z * z; // p.y * y < rest
+        if (Math.abs(p.y) < 1e-6) { if (rest < 0) { inside = false; break; } continue; }
+        const yb = rest / p.y;
+        if (p.y > 0) top = Math.min(top, yb); else bottom = Math.max(bottom, yb);
+      }
+      if (!inside || top === Infinity || top <= Math.max(0, bottom) || top > maxY) continue;
+      if (top > best) best = top;
+    }
+    return best;
+  }
+
   step(dt) {
     const n = Math.max(1, Math.round(dt / this.h));
     const h = this.h;

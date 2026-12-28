@@ -9,12 +9,13 @@ export const CITY = {
   W: 14,          // curb to curb
   SW: 4,          // sidewalk width
   CH: 5,          // corner chamfer (rounded corners so turns clear the curb)
-  CURB: 0.15,     // sidewalk height
+  CURB: 0.06,     // sidewalk height (low, with a sloped edge: you can drive up onto it)
+  CURB_BEVEL: 0.3,
   LANES: [1.75, 5.25], // lane centers right of the center line
   STOP: 12,       // stop line, from the intersection center
   vmax: 13,
 };
-const { S, N, W, SW, CH, CURB, LANES, STOP } = CITY;
+const { S, N, W, SW, CH, CURB, CURB_BEVEL, LANES, STOP } = CITY;
 const L = S * N;            // outermost street center line
 const HW = W / 2;
 const EDGE = L + HW + SW;   // outer edge of the outer sidewalk
@@ -32,26 +33,43 @@ const rightOf = (d) => [-d[1], d[0]];
 const same = (a, b) => a[0] === b[0] && a[1] === b[1];
 const at = (C, d, a, b) => { const r = rightOf(d); return [C[0] + d[0] * a + r[0] * b, C[1] + d[1] * a + r[1] * b]; };
 
-// a flat-topped convex slab from a polygon (x, z points, any winding)
-function slabConvex(poly, y0, y1, kind) {
+// a flat-topped convex slab from a polygon (x, z points, any winding). With `bevel`, the edges slope up over
+// that width instead of a vertical step (a sidewalk curb you can roll up onto)
+function slabConvex(poly, y0, y1, kind, bevel = 0) {
   const pts = poly.filter((p, i) => { const q = poly[(i + 1) % poly.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6; });
   const n = pts.length;
   let cx = 0, cz = 0; for (const p of pts) { cx += p[0] / n; cz += p[1] / n; }
-  const verts = [], edges = [], planes = [];
-  for (const p of pts) verts.push([p[0], y0, p[1]]);
-  for (const p of pts) verts.push([p[0], y1, p[1]]);
-  for (let i = 0; i < n; i++) {
-    const a = pts[i], b = pts[(i + 1) % n];
+  // outward normal of each edge i (pts[i] -> pts[i+1])
+  const nrm = pts.map((a, i) => {
+    const b = pts[(i + 1) % n];
     let nx = b[1] - a[1], nz = -(b[0] - a[0]);
     const l = Math.hypot(nx, nz); nx /= l; nz /= l;
     if ((a[0] - cx) * nx + (a[1] - cz) * nz < 0) { nx = -nx; nz = -nz; }
-    planes.push({ x: nx, y: 0, z: nz, d: nx * a[0] + nz * a[1] });
+    return [nx, nz];
+  });
+  // the top outline, inset by the bevel
+  const top = pts.map((p, i) => {
+    if (!bevel) return p;
+    const a = nrm[(i + n - 1) % n], b = nrm[i], k = bevel / (1 + a[0] * b[0] + a[1] * b[1]);
+    return [p[0] - (a[0] + b[0]) * k, p[1] - (a[1] + b[1]) * k];
+  });
+  const verts = [], edges = [], planes = [];
+  for (const p of pts) verts.push([p[0], y0, p[1]]);
+  for (const p of top) verts.push([p[0], y1, p[1]]);
+  const H = y1 - y0;
+  for (let i = 0; i < n; i++) {
+    const a = pts[i], [nx, nz] = nrm[i];
+    if (bevel) {
+      const l = Math.hypot(H, bevel), px = (nx * H) / l, py = bevel / l, pz = (nz * H) / l;
+      planes.push({ x: px, y: py, z: pz, d: px * a[0] + py * y0 + pz * a[1] });
+    } else planes.push({ x: nx, y: 0, z: nz, d: nx * a[0] + nz * a[1] });
     edges.push([i, (i + 1) % n], [i + n, ((i + 1) % n) + n], [i, i + n]);
   }
   planes.push({ x: 0, y: 1, z: 0, d: y1 });
   if (y0 > 0.01) planes.push({ x: 0, y: -1, z: 0, d: -y0 });
   return new Convex(planes, verts, edges, kind);
 }
+const curbSlab = (poly) => slabConvex(poly, 0, CURB, 'sidewalk', CURB_BEVEL);
 // rectangle with optional chamfered corners: c = [x0z0, x1z0, x1z1, x0z1]
 function chamferRect(x0, z0, x1, z1, c = [CH, CH, CH, CH]) {
   return [[x0 + c[0], z0], [x1 - c[1], z0], [x1, z0 + c[1]], [x1, z1 - c[2]], [x1 - c[2], z1], [x0 + c[3], z1], [x0, z1 - c[3]], [x0, z0 + c[0]]];
@@ -134,21 +152,21 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
     else if (type === 'construction') buildConstruction(block);
     else if (alley === 'x') {
       // runs along x at z = cz
-      add(slabConvex(chamferRect(x0, z0, x1, cz - 3.5, [CH, CH, 0, 0]), 0, CURB, 'sidewalk'));
-      add(slabConvex(chamferRect(x0, cz + 3.5, x1, z1, [0, 0, CH, CH]), 0, CURB, 'sidewalk'));
+      add(curbSlab(chamferRect(x0, z0, x1, cz - 3.5, [CH, CH, 0, 0])));
+      add(curbSlab(chamferRect(x0, cz + 3.5, x1, z1, [0, 0, CH, CH])));
       block.gaps.W.push([cz - 4.5, cz + 4.5]); block.gaps.E.push([cz - 4.5, cz + 4.5]);
       buildLots(block, [x0, z0, x1, cz - 3.5], ['S', 'W', 'E'], 'N');
       buildLots(block, [x0, cz + 3.5, x1, z1], ['N', 'W', 'E'], 'S');
       alleyStuff(block, [cx, cz], [1, 0]);
     } else if (alley === 'z') {
-      add(slabConvex(chamferRect(x0, z0, cx - 3.5, z1, [CH, 0, 0, CH]), 0, CURB, 'sidewalk'));
-      add(slabConvex(chamferRect(cx + 3.5, z0, x1, z1, [0, CH, CH, 0]), 0, CURB, 'sidewalk'));
+      add(curbSlab(chamferRect(x0, z0, cx - 3.5, z1, [CH, 0, 0, CH])));
+      add(curbSlab(chamferRect(cx + 3.5, z0, x1, z1, [0, CH, CH, 0])));
       block.gaps.S.push([cx - 4.5, cx + 4.5]); block.gaps.N.push([cx - 4.5, cx + 4.5]);
       buildLots(block, [x0, z0, cx - 3.5, z1], ['S', 'N', 'W'], 'E');
       buildLots(block, [cx + 3.5, z0, x1, z1], ['S', 'N', 'E'], 'W');
       alleyStuff(block, [cx, cz], [0, 1]);
     } else {
-      add(slabConvex(chamferRect(x0, z0, x1, z1), 0, CURB, 'sidewalk'));
+      add(curbSlab(chamferRect(x0, z0, x1, z1)));
       if (type === 'park') buildPark(block);
       else if (type === 'gas') buildGas(block);
       else buildLots(block, [x0, z0, x1, z1], ['S', 'N', 'W', 'E'], null);
@@ -257,7 +275,7 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
   function buildParking(block) {
     const { x0, z0, x1, z1 } = block, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     // a raised lot (hop the curb to get in) with two painted driveways
-    add(slabConvex(chamferRect(x0, z0, x1, z1), 0, CURB, 'sidewalk'));
+    add(curbSlab(chamferRect(x0, z0, x1, z1)));
     block.gaps.S.push([cx - 5, cx + 5]); block.gaps.W.push([cz - 5, cz + 5]);
     rect(x0 + SW, z0 + SW, x1 - SW, z1 - SW, '#36383c', CURB + 0.003);
     rect(cx - 4, z0, cx + 4, z0 + SW, '#36383c', CURB + 0.003);
@@ -311,8 +329,8 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
 
   // ---------- the edge: outer sidewalk and a row of tall buildings ----------
   for (const s of [-1, 1]) {
-    add(boxConvex(0, CURB / 2, s * (L + HW + SW / 2), EDGE, CURB / 2, SW / 2), 'sidewalk');
-    add(boxConvex(s * (L + HW + SW / 2), CURB / 2, 0, SW / 2, CURB / 2, L + HW), 'sidewalk');
+    add(curbSlab(chamferRect(-EDGE, s > 0 ? L + HW : -EDGE, EDGE, s > 0 ? EDGE : -L - HW, [0, 0, 0, 0])));
+    add(curbSlab(chamferRect(s > 0 ? L + HW : -EDGE, -L - HW, s > 0 ? EDGE : -L - HW, L + HW, [0, 0, 0, 0])));
     for (let a = -EDGE; a < EDGE - 1; ) {
       const w = 14 + rnd() * 16, b = Math.min(EDGE, a + w), h = 14 + rnd() * 30, st = rnd() < 0.5 ? 'brick' : 'tower';
       building(a, s > 0 ? EDGE : -EDGE - 14, b, s > 0 ? EDGE + 14 : -EDGE, h, st, pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown));

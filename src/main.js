@@ -725,7 +725,15 @@ function updateCamera(realDt) {
 function recover() {
   const p = S.player;
   if (S.race) { S.race.respawn(S.race.entry(p)); return; }
-  p.respawn(p.pos.x, p.pos.z, Math.atan2(p.f.x, p.f.z));
+  // right where it is, on whatever it's on (a roof, a ramp, a deck): the highest surface under the car's
+  // footprint that isn't above it
+  const yaw = Math.atan2(p.f.x, p.f.z), c = Math.cos(yaw), sn = Math.sin(yaw);
+  const top = p.pos.y + 1.2;
+  let y = 0;
+  for (const [lx, lz] of [[0, 0], [0.9, 1.9], [-0.9, 1.9], [0.9, -1.9], [-0.9, -1.9]]) {
+    y = Math.max(y, S.world.surfaceAt(p.pos.x + lx * c + lz * sn, p.pos.z - lx * sn + lz * c, top));
+  }
+  p.respawn(p.pos.x, p.pos.z, yaw, y + 0.15);
 }
 
 // ---------------- race HUD ----------------
@@ -829,7 +837,23 @@ function updateHUD(realDt) {
 // ---------------- main loop ----------------
 let last = performance.now(), acc = 0;
 const MAX_FRAME = 0.1;
+// dynamic resolution: when frames come slowly but our own (CPU) work per frame is short, the GPU is
+// the bottleneck, so draw fewer pixels; creep back up when there's headroom
+const res = { gap: 1 / 60, cpu: 0, t: 0 };
+function adaptRes(gap, cpu) {
+  if (gap > 0.1) return; // tab was hidden, or a hitch
+  res.gap += (gap - res.gap) * 0.05;
+  res.cpu += (cpu - res.cpu) * 0.05;
+  res.t += gap;
+  if (res.t < 1.5) return;
+  const k = renderer.resScale;
+  if (res.gap > 1 / 45 && res.cpu < res.gap * 0.6 && k > 0.5) { renderer.setResScale(k * 0.85); res.t = 0; }
+  else if (res.gap < 1 / 55 && k < 1 && res.t > 4) { renderer.setResScale(k * 1.08); res.t = 0; }
+}
+
 function frame(now) {
+  const t0 = performance.now();
+  adaptRes((now - last) / 1000, res.lastCpu || 0);
   const real = Math.min(MAX_FRAME, (now - last) / 1000);
   last = now;
   pollPad(real);
@@ -850,6 +874,7 @@ function frame(now) {
   updateLabels();
   const p = S.player;
   sound.engine(p.fold > 0.6 ? Math.max(p.speedAbs, 14) : p.speed, p.boosting ? 1 : p.fold > 0.6 ? 0.5 + 0.5 * Math.abs(p.ctrl.lift || 0) : p.ctrl.throttle, timeScale());
+  res.lastCpu = (performance.now() - t0) / 1000;
   requestAnimationFrame(frame);
 }
 

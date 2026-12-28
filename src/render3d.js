@@ -239,6 +239,7 @@ const STATIC_MAT = {
 export class Renderer {
   constructor(canvas) {
     const gl = (this.gl = new THREE.WebGLRenderer({ canvas, antialias: true }));
+    this.resScale = 1; // dynamic resolution (main.js lowers it when the GPU can't keep up)
     gl.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     gl.shadowMap.enabled = true;
     gl.shadowMap.type = THREE.PCFShadowMap;
@@ -273,6 +274,9 @@ export class Renderer {
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera; sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 200;
+    this.frustum = new THREE.Frustum(); this.shadowFrustum = new THREE.Frustum(); this._pm = new THREE.Matrix4();
+    this.frustum.planes.forEach((p) => p.set(new THREE.Vector3(), 1e9)); // sees everything until the first frame
+    this.shadowFrustum.planes.forEach((p) => p.set(new THREE.Vector3(), 1e9));
     sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
     scene.add(sun, sun.target);
 
@@ -334,7 +338,16 @@ export class Renderer {
     addEventListener('resize', () => this.resize());
   }
 
+  // render at a fraction of full resolution (0.5 - 1)
+  setResScale(k) {
+    k = Math.max(0.5, Math.min(1, k));
+    if (Math.abs(k - this.resScale) < 0.01) return;
+    this.resScale = k;
+    this.resize();
+  }
+
   resize() {
+    this.gl.setPixelRatio(Math.min(devicePixelRatio || 1, 2) * this.resScale);
     this.gl.setSize(innerWidth, innerHeight);
     this.camera.aspect = innerWidth / innerHeight;
     if (this.fxPoints) this.fxPoints.material.uniforms.scale.value = innerHeight * this.gl.getPixelRatio() / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
@@ -450,7 +463,10 @@ export class Renderer {
   }
 
   makeCar(car) {
-    const v = { car, group: new THREE.Group(), chunks: [], wheels: null, mats: [], brakeMats: [], dented: false, sig: NaN };
+    const v = { car, group: new THREE.Group(), chunks: [], wheels: null, mats: [], brakeMats: [], dented: false, sig: NaN, sphere: new THREE.Sphere() };
+    // the car's own radius (plus room for it to bend): its meshes are culled against this sphere
+    car.updateFrame && car.updateFrame();
+    v.rad = 1.2 + Math.sqrt(Math.max(...car.shell.map((n) => (n.x - car.pos.x) ** 2 + (n.y - car.pos.y) ** 2 + (n.z - car.pos.z) ** 2)));
     const model = car.model;
     const paint = new THREE.Color(car.color);
     if (model) {
@@ -500,7 +516,9 @@ export class Renderer {
         const mesh = new THREE.Mesh(g, meshMat);
         const glass = c.part.startsWith('glass');
         mesh.castShadow = !glass; mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
+        // culled against a sphere kept up to date each frame (updateCar), in the main view and the shadow pass
+        mesh.frustumCulled = true;
+        g.boundingSphere = part ? new THREE.Sphere() : v.sphere;
         v.group.add(mesh);
         const ch = { src: c, sk, mesh, pos, nodes, part, glass, watch: null, broken: false };
         if (glass) ch.watch = glassWatch(car, sk);
@@ -527,7 +545,8 @@ export class Renderer {
     lg.setAttribute('position', new THREE.BufferAttribute(v.lpos, 3).setUsage(THREE.DynamicDrawUsage));
     lg.setAttribute('color', new THREE.BufferAttribute(v.lcol, 3).setUsage(THREE.DynamicDrawUsage));
     v.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false }));
-    v.lines.frustumCulled = false;
+    v.lines.frustumCulled = true;
+    lg.boundingSphere = v.sphere;
     v.lines.renderOrder = 2;
     v.group.add(v.lines);
     v.base = paint.clone().lerp(WHITE, 0.25);
@@ -601,6 +620,22 @@ export class Renderer {
     const car = v.car;
     const braking = car.ctrl.brake > 0 || (car.ctrl.handbrake > 0 && car.speedAbs > 0.5);
     for (const m of v.brakeMats) m.emissiveIntensity = braking ? 3 : 0;
+    v.sphere.center.set(car.pos.x, car.pos.y, car.pos.z);
+    v.sphere.radius = v.rad;
+    // torn-off panels carry their own sphere; a car off screen and out of the shadow area isn't re-skinned
+    let seen = this.sees(v.sphere);
+    for (const ch of v.chunks) {
+      if (!ch.part || ch.part.attached || ch.broken) continue;
+      const S = ch.mesh.geometry.boundingSphere, N = ch.part.nodes;
+      let x = 0, y = 0, z = 0;
+      for (const n of N) { x += n.x; y += n.y; z += n.z; }
+      S.center.set(x / N.length, y / N.length, z / N.length);
+      let r = 0;
+      for (const n of N) r = Math.max(r, (n.x - S.center.x) ** 2 + (n.y - S.center.y) ** 2 + (n.z - S.center.z) ** 2);
+      S.radius = Math.sqrt(r) + 0.3;
+      if (!seen && this.sees(S)) seen = true;
+    }
+    if (!seen) { v.sig = NaN; this.updateFlames(v); return; }
     const meshOn = v.chunks.length && v.chunks[0].mesh.parent && this.view !== 'wires';
     if (meshOn) {
       // skip re-skinning while the car (and its loose panels) sit still
@@ -688,6 +723,11 @@ export class Renderer {
       g.attributes.position.needsUpdate = true;
       g.attributes.color.needsUpdate = true;
     }
+  }
+
+  // is this sphere in the camera's view or in the sun's shadow box (as of the last frame)?
+  sees(sphere) {
+    return this.frustum.intersectsSphere(sphere) || this.shadowFrustum.intersectsSphere(sphere);
   }
 
   // screen position of a world point: [x, y] in CSS pixels, or null if behind the camera
@@ -783,5 +823,11 @@ export class Renderer {
     this.sun.position.copy(tv).addScaledVector(L.d, Math.hypot(30, 60, 20));
 
     this.gl.render(this.scene, cam);
+    // for next frame's culling of car skinning (sees)
+    cam.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this._pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const scam = this.sun.shadow.camera;
+    scam.updateMatrixWorld();
+    this.shadowFrustum.setFromProjectionMatrix(this._pm.multiplyMatrices(scam.projectionMatrix, scam.matrixWorldInverse));
   }
 }
