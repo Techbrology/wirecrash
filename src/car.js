@@ -54,6 +54,7 @@ export const TUNE = {
 // how far (m) a panel can be pulled or pushed off its mounts before a bolt lets go
 // permanent strain of the metal around a mount that tears the bolt out
 export const ANCHOR_CRUSH = 0.26;
+export const DOOR_LATCH = 0.045; // how far (m) a door's latch can be pulled or pushed before it lets go
 export const HINGE_BREAK = 0.4; // hinges are strong: they tear only in big hits
 export const PART_BREAK = { bumperF: 0.13, bumperR: 0.13, hood: 0.17, trunk: 0.17, doorL: 0.17, doorR: 0.17 };
 
@@ -314,8 +315,9 @@ export class Car {
       const corners = nodes.slice(0, 4);
       const sorted = corners.slice().sort((a, b) => b.local[2] - a.local[2]);
       const hinges = sorted.slice(0, 2), free = sorted.slice(2);
-      for (const n of hinges) for (const m of nearest(n, 3)) bolt(n, m, HINGE_BREAK, ANCHOR_CRUSH * 2.3, part.hinge);
-      for (const n of free) for (const m of nearest(n, 2)) bolt(n, m, PART_BREAK[name] * 0.5, ANCHOR_CRUSH * 0.55, part.latch);
+      for (const n of hinges) for (const m of nearest(n, 3)) bolt(n, m, HINGE_BREAK * 0.8, ANCHOR_CRUSH * 1.6, part.hinge);
+      // door latches are weak: a solid side hit or a bent frame pops the door open
+      for (const n of free) for (const m of nearest(n, 2)) bolt(n, m, DOOR_LATCH, ANCHOR_CRUSH * 0.3, part.latch);
       // it can't swing into the cabin...
       for (const n of free) { const m = nearest(n, 1, (q) => Math.abs(q.local[0]) < Math.abs(n.local[0]) - 0.1)[0]; if (m) stop(n, m, ldist(n.local, m.local)); }
       // ...and a check strap stops it ~65 degrees open
@@ -350,6 +352,11 @@ export class Car {
   // once every bolt has let go, the panel becomes its own body (so it collides with the car)
   boltBroke(part) {
     if (!part.attached) return;
+    // a door latch is one catch: once part of it lets go, the door is open
+    if (part.free && part.name.startsWith('door') && !part.unlatched && part.latch.some((b) => b.broken)) {
+      part.unlatched = true;
+      for (const b of part.latch) if (!b.broken) this.snapBolt(b);
+    }
     const left = part.bolts.filter((b) => !b.broken);
     // a panel hanging by a few bolts tears off easily
     if (left.length <= part.bolts.length * 0.4) for (const b of left) { b.breakS *= 0.6; b.breakP *= 0.5; }
