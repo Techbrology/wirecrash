@@ -8,7 +8,7 @@ import { MODELS } from './models.js';
 
 const APP_ID = 'techbrology.github.io/wirecrash';
 // bump when cars or scenarios change in a way that breaks play between old and new copies of the game
-export const NET_VERSION = 7;
+export const NET_VERSION = 8;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const newRoomCode = () => Array.from({ length: 6 }, () => CODE_CHARS[(Math.random() * CODE_CHARS.length) | 0]).join('');
 export const cleanCode = (s) => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
@@ -237,8 +237,8 @@ class Remote {
       if (b.broken) continue;
       if (b.bolt && b.part) { car.snapBolt(b); continue; }
       b.broken = true;
-      if (!b.pushOnly) { b.a.links--; b.b.links--; car.body.brokenCount++; }
-      if (world.events.length < 256 && !b.pushOnly) world.events.push({ type: 'snap', x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2, z: (b.a.z + b.b.z) / 2, speed: 10, body: car.body });
+      if (!b.pushOnly && !b.pullOnly) { b.a.links--; b.b.links--; car.body.brokenCount++; }
+      if (world.events.length < 256 && !b.pushOnly && !b.pullOnly) world.events.push({ type: 'snap', x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2, z: (b.a.z + b.b.z) / 2, speed: 10, body: car.body });
     }
   }
 
@@ -289,7 +289,7 @@ class Remote {
     // the beams take the owner's current (dented) shape, except while it is in a crash here
     if (car.world.time - car.body.touchT < 0.8) return;
     for (const b of car.allBeams) {
-      if (b.broken || b.pushOnly) continue;
+      if (b.broken || b.pushOnly || b.pullOnly) continue;
       const ia = b.a.ri * 3, ib = b.b.ri * 3;
       b.rest = Math.hypot(P1[ib] - P1[ia], P1[ib + 1] - P1[ia + 1], P1[ib + 2] - P1[ia + 2]);
     }

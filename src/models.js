@@ -39,7 +39,7 @@ export const MODEL_INFO = {
   firetruck: { label: 'Fire truck', big: true }, garbagetruck: { label: 'Garbage truck', big: true },
 };
 export const RACE_MODELS = MODEL_NAMES.filter((n) => !MODEL_INFO[n].big);
-export const DETACHABLE = ['hood', 'trunk', 'bumperF', 'bumperR'];
+export const DETACHABLE = ['hood', 'trunk', 'bumperF', 'bumperR', 'doorL', 'doorR'];
 
 // The opaque light material contains both headlights and taillights in one chunk.
 // Find the disconnected rear, low components so braking can emissive-light only the
@@ -206,8 +206,8 @@ function partNodes(name, arrs) {
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
   eachVert(arrs, (x, y, z) => { const v = [x, y, z]; for (let k = 0; k < 3; k++) { if (v[k] < mn[k]) mn[k] = v[k]; if (v[k] > mx[k]) mx[k] = v[k]; } });
   const c = [0, 1, 2].map((k) => (mn[k] + mx[k]) / 2), e = [0, 1, 2].map((k) => mx[k] - mn[k]);
-  const bumper = name.startsWith('bumper');
-  const back = bumper ? 2 : 1;
+  const bumper = name.startsWith('bumper'), door = name.startsWith('door');
+  const back = bumper ? 2 : door ? 0 : 1;
   const [a, b] = [0, 1, 2].filter((k) => k !== back);
   const nodes = [];
   for (const sa of [-1, 1]) for (const sb of [-1, 1]) {
@@ -215,6 +215,7 @@ function partNodes(name, arrs) {
   }
   const inner = c.slice();
   if (bumper) inner[2] -= Math.sign(c[2]) * Math.max(0.3, e[2] * 0.5);
+  else if (door) inner[0] -= Math.sign(c[0]) * 0.3;
   else inner[1] = Math.max(0.3, inner[1] - 0.3);
   nodes.push(inner);
   return nodes;

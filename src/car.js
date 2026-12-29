@@ -55,7 +55,7 @@ export const TUNE = {
 // permanent strain of the metal around a mount that tears the bolt out
 export const ANCHOR_CRUSH = 0.26;
 export const HINGE_BREAK = 0.4; // hinges are strong: they tear only in big hits
-export const PART_BREAK = { bumperF: 0.13, bumperR: 0.13, hood: 0.17, trunk: 0.17 };
+export const PART_BREAK = { bumperF: 0.13, bumperR: 0.13, hood: 0.17, trunk: 0.17, doorL: 0.17, doorR: 0.17 };
 
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
@@ -307,6 +307,31 @@ export class Car {
           if (m) best = { m, rest: ldist(open, m.local) };
         }
         if (best && best.rest < ldist(n.local, best.m.local) - 0.05) stop(n, best.m, best.rest);
+      }
+      part.free = free;
+    } else if (name === 'doorL' || name === 'doorR') {
+      // a door: hinged at its two front corners, latched at the back edge
+      const corners = nodes.slice(0, 4);
+      const sorted = corners.slice().sort((a, b) => b.local[2] - a.local[2]);
+      const hinges = sorted.slice(0, 2), free = sorted.slice(2);
+      for (const n of hinges) for (const m of nearest(n, 3)) bolt(n, m, HINGE_BREAK, ANCHOR_CRUSH * 2.3, part.hinge);
+      for (const n of free) for (const m of nearest(n, 2)) bolt(n, m, PART_BREAK[name] * 0.5, ANCHOR_CRUSH * 0.55, part.latch);
+      // it can't swing into the cabin...
+      for (const n of free) { const m = nearest(n, 1, (q) => Math.abs(q.local[0]) < Math.abs(n.local[0]) - 0.1)[0]; if (m) stop(n, m, ldist(n.local, m.local)); }
+      // ...and a check strap stops it ~65 degrees open
+      const [h0, h1] = hinges.map((q) => q.local);
+      const ax = norm3(sub3(h1, h0));
+      for (const n of free) {
+        const m = nearest(n, 1, (q) => Math.abs(q.local[0]) < Math.abs(n.local[0]) - 0.05)[0];
+        if (!m) continue;
+        for (const sgn of [1, -1]) {
+          const open = rotAbout(n.local, h0, ax, sgn * 1.15);
+          if (Math.abs(open[0]) <= Math.abs(n.local[0])) continue; // must swing out
+          const b = body.addBeam(new Beam(n, m, { pullOnly: true, internal: true }));
+          b.rest = b.rest0 = ldist(open, m.local);
+          b.part = part;
+          part.stops.push(b);
+        }
       }
       part.free = free;
     } else {

@@ -717,7 +717,7 @@ export class Renderer {
       const P = v.lpos, C = v.lcol, base = v.base, c = new THREE.Color();
       let k = 0;
       const put = (b, bolt) => {
-        if (b.broken || b.pushOnly || k >= P.length) return;
+        if (b.broken || b.pushOnly || b.pullOnly || k >= P.length) return;
         const a = b.a, e = b.b;
         P[k] = a.x; P[k + 1] = a.y; P[k + 2] = a.z; P[k + 3] = e.x; P[k + 4] = e.y; P[k + 5] = e.z;
         const dmg = Math.min(1, Math.abs(b.rest / b.rest0 - 1) * 6);
