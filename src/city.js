@@ -463,6 +463,9 @@ export function pickPersonality(rnd = Math.random) {
   return 'normal';
 }
 
+// half the length of a car or a ghost (buses and trucks are long)
+const halfOf = (o) => o.half ?? (o.model && o.model.halfLen) ?? 2.4;
+
 function turnOf(d1, d2) {
   if (same(d1, d2)) return 'straight';
   const r = rightOf(d1);
@@ -495,6 +498,8 @@ export class TrafficDriver {
     this.launchT = 0; this.prevTarget = 0; this.shockT = 0; this.honkT = 0; this.humanBlockT = 0;
     this.g = { pos: { x: 0, y: 0, z: 0 }, vel: { x: 0, y: 0, z: 0 }, f: { x: 0, y: 0, z: 1 }, r: { x: -1, y: 0, z: 0 }, u: { x: 0, y: 1, z: 0 }, speed: 0, speedAbs: 0, yaw: 0, ghost: true };
     this.gs = 0; this.ga = 0; this.off = { x: 0, z: 0 };
+    this.half = this.model && this.model.halfLen ? this.model.halfLen : 2.4;
+    this.g.half = this.half;
     if (o.from) {
       this.plan(o.from, o.dir, o.s ?? 20, o.lane);
       if (!car) { this.g.speed = o.speed ?? 0; this.ghostPose(0); }
@@ -645,7 +650,7 @@ export class TrafficDriver {
       const st = P[j].stop;
       if (st && dist > -1) {
         if (dist < 45) stopNear = true;
-        const stopAt = dist - 2.6; // the front bumper at the line
+        const stopAt = dist - this.half - 0.2; // the front bumper at the line
         if (this.mustStop(st, stopAt, v)) target = Math.min(target, Math.sqrt(2 * A_STOP * Math.max(0, stopAt - 0.5)) * (stopAt < 0.5 ? 0 : 1));
         break;
       }
@@ -656,13 +661,14 @@ export class TrafficDriver {
       const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z;
       if (Math.abs(rx) > 40 || Math.abs(rz) > 40) continue;
       const fa = rx * c.f.x + rz * c.f.z;
-      if (fa <= 0 || fa > 9 + v * 1.8) continue;
+      const gap0 = this.half + halfOf(o) + 1.4; // centre to centre, stopped (bumper to bumper ~1.4 m)
+      if (fa <= 0 || fa > gap0 + 2.8 + v * 1.8) continue;
       const lat = rx * c.r.x + rz * c.r.z;
       if (Math.abs(lat) > 2.1) continue;
       const ov = Math.max(0, o.vel.x * c.f.x + o.vel.z * c.f.z);
-      const want = 6.2 + this.p.gap * ov;
-      const fv = Math.max(0, Math.min(ov + (fa - want) * 0.6, Math.sqrt(ov * ov + 2 * A_STOP * Math.max(0, fa - 6.2))));
-      if (fv < target) { target = fv; blocked = fa < 9 + this.p.gap * 2; ahead = o; }
+      const want = gap0 + this.p.gap * ov;
+      const fv = Math.max(0, Math.min(ov + (fa - want) * 0.6, Math.sqrt(ov * ov + 2 * A_STOP * Math.max(0, fa - gap0))));
+      if (fv < target) { target = fv; blocked = fa < gap0 + 2.8 + this.p.gap * 2; ahead = o; }
     }
     return { target, stopNear, blocked, ahead };
   }

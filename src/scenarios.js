@@ -1,6 +1,6 @@
 import { boxConvex, wedgeConvex, prismConvex } from './physics.js';
 import { Car, AIDriver } from './car.js';
-import { MODELS, MODEL_NAMES } from './models.js';
+import { MODELS, MODEL_NAMES, RACE_MODELS } from './models.js';
 import { buildCircuit, buildDownhill, buildSlope, CIRCUIT, OVAL, COUNTRY } from './track.js';
 import { Race, RaceDriver } from './race.js';
 import { buildCity, TrafficDriver, CITY } from './city.js';
@@ -14,7 +14,9 @@ export const COLORS = {
 export const PLAYER = { model: 'phoenix', color: '#1f6fff' };
 
 let parkedN = 0;
-const pickModel = (i) => MODELS[MODEL_NAMES[((i % MODEL_NAMES.length) + MODEL_NAMES.length) % MODEL_NAMES.length]];
+const pickModel = (i) => MODELS[RACE_MODELS[((i % RACE_MODELS.length) + RACE_MODELS.length) % RACE_MODELS.length]];
+// city traffic: anything, mostly the everyday cars, now and then a bus or a truck
+const pickTraffic = (i) => MODELS[MODEL_NAMES[Math.random() < 0.55 ? 14 + (i % 16) : i % MODEL_NAMES.length]];
 const playerCar = (world, o = {}) => new Car(world, { color: PLAYER.color, model: MODELS[PLAYER.model], name: 'you', ...o });
 
 function boundary(world, half, h = 1.6) {
@@ -256,7 +258,7 @@ export const SCENARIOS = [
       for (let k = 0; k < nTraffic; k++) {
         const sp = traffic.spawnSpot([player.pos], ghosts ? 45 : 30);
         if (!sp) break;
-        const model = pickModel(k + 3), color = palette[k % palette.length];
+        const model = pickTraffic(k), color = palette[k % palette.length];
         const opts = { from: sp.A, dir: sp.d, s: sp.s + 6, lane: sp.lane, model, color, speed: 5 };
         const car = ghosts ? null : traffic.makeCarAt(sp.x, sp.z, sp.yaw, 6, model, color);
         traffic.add(new TrafficDriver(car, city, opts));

@@ -11,7 +11,10 @@
 
 export const MODELS = {};
 export const MODEL_NAMES = ['phoenix', 'kiri', 'fairheaven', 'illinois', 'negotiator', 'riverside', 'roadster', 'colby',
-  'duke', 'maureen', 'cheetah', 'rancher', 'exterminator', 'canyon'];
+  'duke', 'maureen', 'cheetah', 'rancher', 'exterminator', 'canyon',
+  // realistic everyday cars and service vehicles (Comrade1280)
+  'sedan', 'hatchback', 'compact', 'coupe', 'wagon', 'minivan', 'suv', 'offroad', 'pickup', 'sport',
+  'police', 'taxi', 'postvan', 'ambulance', 'towtruck', 'servicetruck', 'citybus', 'schoolbus', 'firetruck', 'garbagetruck'];
 export const MODEL_INFO = {
   phoenix: { label: 'Phoenix' },
   kiri: { label: 'Kiri' },
@@ -27,7 +30,15 @@ export const MODEL_INFO = {
   rancher: { label: 'Rancher' },
   exterminator: { label: 'Interceptor' },
   canyon: { label: 'Canyon' },
+  sedan: { label: 'Sedan' }, hatchback: { label: 'Hatchback' }, compact: { label: 'Compact' }, coupe: { label: 'Coupe' },
+  wagon: { label: 'Wagon' }, minivan: { label: 'Minivan' }, suv: { label: 'SUV' }, offroad: { label: 'Off-roader' },
+  pickup: { label: 'Pickup' }, sport: { label: 'Sports car' }, police: { label: 'Police' }, taxi: { label: 'Taxi' },
+  postvan: { label: 'Mail van' }, ambulance: { label: 'Ambulance' }, towtruck: { label: 'Tow truck' }, servicetruck: { label: 'Service truck' },
+  // too big for races and derbies (still yours to pick, and they drive around the city)
+  citybus: { label: 'City bus', big: true }, schoolbus: { label: 'School bus', big: true },
+  firetruck: { label: 'Fire truck', big: true }, garbagetruck: { label: 'Garbage truck', big: true },
 };
+export const RACE_MODELS = MODEL_NAMES.filter((n) => !MODEL_INFO[n].big);
 export const DETACHABLE = ['hood', 'trunk', 'bumperF', 'bumperR'];
 
 // The opaque light material contains both headlights and taillights in one chunk.
@@ -79,6 +90,10 @@ export async function loadModels(base = 'assets/', io = null) {
       chunk.brakeLights = brakeLightTriangles(chunk, h.materials[c.mat]);
       model.chunks.push(chunk);
     }
+    // half its length (traffic keeps its distance and stops at the line by this)
+    let z0 = Infinity, z1 = -Infinity;
+    for (const c of model.chunks) if (c.part === 'body') for (let i = 2; i < c.pos.length; i += 3) { if (c.pos[i] < z0) z0 = c.pos[i]; if (c.pos[i] > z1) z1 = c.pos[i]; }
+    model.halfLen = (z1 - z0) / 2;
     model.lattice = fitLattice(model);
     model.lattices = { std: model.lattice, fine: refineLattice(model.lattice) };
     model.exhaust = exhaustTips(model);

@@ -162,6 +162,9 @@ src/main.js       input, camera, HUD, game loop
 
 ## Credits
 
+- Realistic cars and service vehicles by **Comrade1280**, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted for the game (split into vehicles, wheels separated, rigged to the soft-body truss):
+  - [Generic passenger car pack](https://sketchfab.com/3d-models/20f9af9b8a404d5cb022ac6fe87f21f5): Sedan, Hatchback, Compact, Coupe, Wagon, Minivan, SUV, Off-roader, Pickup, Sports car
+  - [Generic civil service vehicles pack](https://sketchfab.com/3d-models/8ff2a13f30914932a70c7950cfa58465): Police, Taxi, Mail van, Ambulance, Tow truck, Service truck, City bus, School bus, Fire truck, Garbage truck
 - Car models by **Daniel Zhabotinsky**, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/):
   - [Phoenix 455 '71 - Low poly model](https://sketchfab.com/3d-models/phoenix-455-71-low-poly-model-955edc733c6d44fabc0ad7c246a15896)
   - [Kiri '86 - Low poly model](https://sketchfab.com/3d-models/kiri-86-low-poly-model-5c17c582ef9549798f694b660feea42a)
