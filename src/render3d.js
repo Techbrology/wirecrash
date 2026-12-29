@@ -528,17 +528,22 @@ export class Renderer {
         if (glass) ch.watch = glassWatch(car, sk);
         v.chunks.push(ch);
       }
+      // a wheel can be several pieces (tyre, rim, disc, caliper): one group, moved as one
       v.wheels = car.wheels.map((w) => {
-        const c = model.chunks.find((k) => k.part === 'wheel:' + w.corner);
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.BufferAttribute(c.pos, 3));
-        g.setAttribute('normal', new THREE.BufferAttribute(c.nrm, 3));
-        g.setAttribute('uv', new THREE.BufferAttribute(c.uv, 2));
-        g.setIndex(new THREE.BufferAttribute(c.idx, 1));
-        const m = new THREE.Mesh(g, v.mats[c.mat]);
-        m.castShadow = true;
-        v.group.add(m);
-        return m;
+        const grp = new THREE.Group();
+        for (const c of model.chunks) {
+          if (c.part !== 'wheel:' + w.corner) continue;
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.BufferAttribute(c.pos, 3));
+          g.setAttribute('normal', new THREE.BufferAttribute(c.nrm, 3));
+          g.setAttribute('uv', new THREE.BufferAttribute(c.uv, 2));
+          g.setIndex(new THREE.BufferAttribute(c.idx, 1));
+          const m = new THREE.Mesh(g, v.mats[c.mat]);
+          m.castShadow = true;
+          grp.add(m);
+        }
+        v.group.add(grp);
+        return grp;
       });
     }
     // wire overlay
@@ -615,7 +620,7 @@ export class Renderer {
   disposeCar(v) {
     this.scene.remove(v.group);
     for (const ch of v.chunks) ch.mesh.geometry.dispose();
-    if (v.wheels) for (const w of v.wheels) w.geometry.dispose();
+    if (v.wheels) for (const w of v.wheels) for (const m of w.children) m.geometry.dispose();
     for (const m of v.mats) m.dispose();
     v.lines.geometry.dispose(); v.lines.material.dispose();
   }

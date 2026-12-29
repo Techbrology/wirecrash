@@ -84,8 +84,7 @@ export class GhostView {
     }
     // wheels: their meshes are centred on the hub, upright and facing forward
     car.wheels.forEach((wh) => {
-      const c = model.chunks.find((k) => k.part === 'wheel:' + wh.corner);
-      if (c) put(c.mat, c.pos, c.nrm, c.uv, c.idx, L(wh.node.x, wh.node.y, wh.node.z));
+      for (const c of model.chunks) if (c.part === 'wheel:' + wh.corner) put(c.mat, c.pos, c.nrm, c.uv, c.idx, L(wh.node.x, wh.node.y, wh.node.z));
     });
     this.R.disposeCar(v);
     bakes.set(model, B);

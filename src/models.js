@@ -13,7 +13,7 @@ export const MODELS = {};
 export const MODEL_NAMES = ['phoenix', 'kiri', 'fairheaven', 'illinois', 'negotiator', 'riverside', 'roadster', 'colby',
   'duke', 'maureen', 'cheetah', 'rancher', 'exterminator', 'canyon',
   // realistic everyday cars and service vehicles (Comrade1280)
-  'sedan', 'hatchback', 'compact', 'coupe', 'wagon', 'minivan', 'suv', 'offroad', 'pickup', 'sport',
+  'sedan', 'hatchback', 'compact', 'coupe', 'wagon', 'minivan', 'suv', 'offroad', 'pickup', 'sport', 'panthera',
   'police', 'taxi', 'postvan', 'ambulance', 'towtruck', 'servicetruck', 'citybus', 'schoolbus', 'firetruck', 'garbagetruck'];
 export const MODEL_INFO = {
   phoenix: { label: 'Phoenix' },
@@ -32,7 +32,7 @@ export const MODEL_INFO = {
   canyon: { label: 'Canyon' },
   sedan: { label: 'Sedan' }, hatchback: { label: 'Hatchback' }, compact: { label: 'Compact' }, coupe: { label: 'Coupe' },
   wagon: { label: 'Wagon' }, minivan: { label: 'Minivan' }, suv: { label: 'SUV' }, offroad: { label: 'Off-roader' },
-  pickup: { label: 'Pickup' }, sport: { label: 'Sports car' }, police: { label: 'Police' }, taxi: { label: 'Taxi' },
+  pickup: { label: 'Pickup' }, sport: { label: 'Sports car' }, panthera: { label: "Panthera '91" }, police: { label: 'Police' }, taxi: { label: 'Taxi' },
   postvan: { label: 'Mail van' }, ambulance: { label: 'Ambulance' }, towtruck: { label: 'Tow truck' }, servicetruck: { label: 'Service truck' },
   // too big for races and derbies (still yours to pick, and they drive around the city)
   citybus: { label: 'City bus', big: true }, schoolbus: { label: 'School bus', big: true },
