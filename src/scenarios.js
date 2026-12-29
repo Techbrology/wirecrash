@@ -16,7 +16,11 @@ export const PLAYER = { model: 'phoenix', color: '#1f6fff' };
 let parkedN = 0;
 const pickModel = (i) => MODELS[RACE_MODELS[((i % RACE_MODELS.length) + RACE_MODELS.length) % RACE_MODELS.length]];
 // city traffic: anything, mostly the everyday cars, now and then a bus or a truck
-const pickTraffic = (i) => MODELS[MODEL_NAMES[Math.random() < 0.55 ? 14 + (i % 16) : i % MODEL_NAMES.length]];
+// (no trucks, mail van or compact in traffic: they're still in the car picker)
+const NOT_TRAFFIC = new Set(['towtruck', 'servicetruck', 'firetruck', 'garbagetruck', 'pickup', 'postvan', 'compact']);
+const TRAFFIC = MODEL_NAMES.filter((n) => !NOT_TRAFFIC.has(n));
+const TRAFFIC_REAL = TRAFFIC.slice(TRAFFIC.indexOf('sedan'));
+const pickTraffic = (i) => MODELS[Math.random() < 0.55 ? TRAFFIC_REAL[i % TRAFFIC_REAL.length] : TRAFFIC[i % TRAFFIC.length]];
 const playerCar = (world, o = {}) => new Car(world, { color: PLAYER.color, model: MODELS[PLAYER.model], name: 'you', ...o });
 
 function boundary(world, half, h = 1.6) {
