@@ -94,6 +94,9 @@ export async function loadModels(base = 'assets/', io = null) {
     let z0 = Infinity, z1 = -Infinity;
     for (const c of model.chunks) if (c.part === 'body') for (let i = 2; i < c.pos.length; i += 3) { if (c.pos[i] < z0) z0 = c.pos[i]; if (c.pos[i] > z1) z1 = c.pos[i]; }
     model.halfLen = (z1 - z0) / 2;
+    let x1 = 0;
+    for (const c of model.chunks) if (c.part === 'body') for (let i = 0; i < c.pos.length; i += 3) x1 = Math.max(x1, Math.abs(c.pos[i]));
+    model.halfWid = Math.min(x1, 1.3);
     model.lattice = fitLattice(model);
     model.lattices = { std: model.lattice, fine: refineLattice(model.lattice) };
     model.exhaust = exhaustTips(model);

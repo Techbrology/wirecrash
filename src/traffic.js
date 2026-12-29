@@ -18,6 +18,23 @@ const OFF = 85;      // goes back to being a ghost beyond this
 const TOW_AFTER = 150; // s a wreck sits with nobody within TOW_FAR before it's towed
 const TOW_FAR = 110;
 
+// a car's footprint on the ground: centre, forward axis and half sizes (with a little margin)
+function foot(c, model) {
+  const fx = c.f ? c.f.x : Math.sin(c.yaw), fz = c.f ? c.f.z : Math.cos(c.yaw);
+  const l = Math.hypot(fx, fz) || 1;
+  return { x: c.pos.x, z: c.pos.z, fx: fx / l, fz: fz / l, hl: ((model && model.halfLen) || 2.4) + 0.35, hw: ((model && model.halfWid) || 1) + 0.25 };
+}
+// two footprints overlap unless some axis separates them
+function overlap(A, B) {
+  const dx = B.x - A.x, dz = B.z - A.z;
+  if (dx * dx + dz * dz > (A.hl + A.hw + B.hl + B.hw) ** 2) return false;
+  for (const P of [A, B]) for (const [ax, az] of [[P.fx, P.fz], [-P.fz, P.fx]]) {
+    const r = (Q) => Q.hl * Math.abs(Q.fx * ax + Q.fz * az) + Q.hw * Math.abs(-Q.fz * ax + Q.fx * az);
+    if (Math.abs(dx * ax + dz * az) > r(A) + r(B)) return false;
+  }
+  return true;
+}
+
 export class TrafficManager {
   // ghosts: false (online) = every car always real
   constructor(world, city, { ghosts = true, maxLive = 13, makeCar, spawnSpot } = {}) {
@@ -58,7 +75,7 @@ export class TrafficManager {
     const set = new Set(want);
     for (const d of D) if (d.live && !set.has(d)) this.toGhost(d);
     let n = 0; // a few a frame at most (nearest first), so a burst doesn't stall a frame
-    for (const d of want) if (!d.live && n++ < 3) this.toLive(d);
+    for (const d of want) if (!d.live && n < 3 && this.makeRoom(d, humans)) { n++; this.toLive(d); }
 
     for (const d of D) {
       if (d.live) continue;
@@ -70,6 +87,27 @@ export class TrafficManager {
         if (d.towT > TOW_AFTER) this.respawn(d, humans);
       } else if (d.lostT > 45 && d.near > OFF) this.respawn(d, humans); // gridlocked ghost: quietly move it
     }
+  }
+
+  // ghosts pass through each other; real cars can't. Before a ghost turns real, make sure it isn't
+  // overlapping a real car (or a parked wreck): if it is, slip it back along its lane until it's clear.
+  makeRoom(d, humans) {
+    const others = [];
+    for (const h of humans) others.push(foot(h, h.model));
+    for (const o of this.drivers) if (o !== d && (o.live || (o.wrecked && o.car))) others.push(foot(o.car || o.me, o.model));
+    const clear = () => { const me = foot(d.me, d.model); return !others.some((o) => overlap(me, o)); };
+    if (clear()) return true;
+    if (d.wrecked || !d.pts || !d.pts.length) return false;
+    const s0 = d.gs;
+    for (let k = 1; k <= 10; k++) {
+      d.gs = s0 - k * 0.7;
+      if (d.gs < d.pts[0].s) break;
+      while (d.idx > 0 && d.pts[d.idx].s > d.gs) d.idx--; // its place on the path goes back with it
+      d.ghostPose(0);
+      if (clear()) { d.g.speed = Math.min(d.g.speed, 4); if (d.car) this.carry(d, 0); this.nudged = (this.nudged || 0) + 1; return true; }
+    }
+    d.gs = s0; d.ghostPose(0);
+    return false; // still blocked: stay a ghost and try again next frame
   }
 
   // ghost -> real
