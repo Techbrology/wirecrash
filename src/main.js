@@ -848,15 +848,18 @@ const MAX_FRAME = 0.1;
 // dynamic resolution: when frames come slowly but our own (CPU) work per frame is short, the GPU is
 // the bottleneck, so draw fewer pixels; creep back up when there's headroom
 const res = { gap: 1 / 60, cpu: 0, t: 0 };
+// lower the resolution a little (never below 80%) when the GPU can't keep up; can be turned off
+let autoRes = localStorage.getItem('wirecrash.autoRes') !== '0';
 function adaptRes(gap, cpu) {
+  if (!autoRes) { if (renderer.resScale < 1) renderer.setResScale(1); return; }
   if (gap > 0.1) return; // tab was hidden, or a hitch
   res.gap += (gap - res.gap) * 0.05;
   res.cpu += (cpu - res.cpu) * 0.05;
   res.t += gap;
   if (res.t < 1.5) return;
   const k = renderer.resScale;
-  if (res.gap > 1 / 45 && res.cpu < res.gap * 0.6 && k > 0.5) { renderer.setResScale(k * 0.85); res.t = 0; }
-  else if (res.gap < 1 / 55 && k < 1 && res.t > 4) { renderer.setResScale(k * 1.08); res.t = 0; }
+  if (res.gap > 1 / 40 && res.cpu < res.gap * 0.6 && k > 0.8) { renderer.setResScale(Math.max(0.8, k * 0.92)); res.t = 0; }
+  else if (res.gap < 1 / 52 && k < 1 && res.t > 3) { renderer.setResScale(k * 1.1); res.t = 0; }
 }
 
 function frame(now) {
@@ -932,6 +935,15 @@ altControlsEl.addEventListener('click', () => {
   altControlsEl.blur();
 });
 updateAlternateControlsUI();
+const autoResEl = $('auto-res');
+const updateAutoResUI = () => { autoResEl.setAttribute('aria-checked', String(autoRes)); autoResEl.classList.toggle('on', autoRes); };
+autoResEl.addEventListener('click', () => {
+  autoRes = !autoRes;
+  localStorage.setItem('wirecrash.autoRes', autoRes ? '1' : '0');
+  updateAutoResUI();
+  autoResEl.blur();
+});
+updateAutoResUI();
 
 // truss detail (persists; rebuilds the scenario)
 function setDetail(d) {
