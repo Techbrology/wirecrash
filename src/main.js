@@ -962,6 +962,17 @@ autoResEl.addEventListener('click', () => {
   autoResEl.blur();
 });
 updateAutoResUI();
+// city optimisation (persists): the city drawn in tiles, with a shorter draw distance (for slower devices)
+const cityOptEl = $('city-opt');
+let cityOpt = localStorage.getItem('wirecrash.cityOpt') === '1';
+const applyCityOpt = () => { renderer.setCityOpt(cityOpt); cityOptEl.setAttribute('aria-checked', String(cityOpt)); cityOptEl.classList.toggle('on', cityOpt); };
+cityOptEl.addEventListener('click', () => {
+  cityOpt = !cityOpt;
+  localStorage.setItem('wirecrash.cityOpt', cityOpt ? '1' : '0');
+  applyCityOpt();
+  cityOptEl.blur();
+});
+applyCityOpt();
 // shadow quality (persists): high, low or off
 const shadowsEl = $('shadows');
 let shadowQ = localStorage.getItem('wirecrash.shadows') || 'high';

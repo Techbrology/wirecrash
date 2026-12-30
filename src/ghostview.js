@@ -6,6 +6,7 @@ import * as THREE from '../vendor/three/three.min.js';
 import { World } from './physics.js';
 import { Car } from './car.js';
 import { skin } from './models.js';
+import { CITY_OPT } from './cityview.js';
 
 const bakes = new Map(); // model -> per-material arrays, kept between visits to the city
 const LODS = [{ cell: 0.06, upTo: 110 }, { cell: 0.14, upTo: Infinity }]; // simplified: ghosts are never close
@@ -129,6 +130,7 @@ export class GhostView {
       S.center.set(g.pos.x, (g.pos.y || 0) + 0.8, g.pos.z);
       if (!F.intersectsSphere(S)) continue;
       const dist = Math.hypot(g.pos.x - cam.x, g.pos.z - cam.z);
+      if (this.R.cityOpt && dist > CITY_OPT.GHOST_FAR) continue;
       let k = 0;
       while (dist > LODS[k].upTo) k++;
       const M = lods[k];

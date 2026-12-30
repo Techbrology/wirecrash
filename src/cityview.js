@@ -117,15 +117,30 @@ const BULB = {
   g: [new THREE.Color(0.25, 2.2, 0.9), new THREE.Color(0.03, 0.2, 0.1)],
 };
 
+// City optimisation (a setting): the city is built in TILE-metre squares instead of whole-map meshes, so
+// three.js skips the tiles out of view (and out of the shadow area when drawing shadows); tiles past
+// FAR aren't drawn at all, and street furniture only within PROP_FAR.
+export const CITY_OPT = { TILE: 60, FAR: 380, MARK_FAR: 220, PROP_FAR: 140, GHOST_FAR: 170 };
+const tileKey = (x, z) => Math.floor(x / CITY_OPT.TILE) + ',' + Math.floor(z / CITY_OPT.TILE);
+
 export class CityView {
-  constructor(city, world) {
+  constructor(city, world, opt = false) {
     this.city = city;
+    this.opt = opt;
+    this.tiles = [];   // { mesh, far } for the draw-distance check (opt only)
     this.group = new THREE.Group();
     this.buildGround();
     this.buildMarks();
     this.buildBuildings();
     this.buildRoofs();
     this.buildProps();
+  }
+
+  addTile(m, far) {
+    this.group.add(m);
+    if (!this.opt) return;
+    m.geometry.computeBoundingSphere();
+    this.tiles.push({ mesh: m, far });
   }
 
   buildGround() {
@@ -138,26 +153,32 @@ export class CityView {
   }
 
   buildMarks() {
-    const pos = [], col = [], c = new THREE.Color();
+    const by = new Map(), c = new THREE.Color();
     for (const mk of this.city.marks) {
       c.set(mk.color);
-      const P = mk.poly;
+      const P = mk.poly, key = this.opt ? tileKey(P[0][0], P[0][1]) : '';
+      if (!by.has(key)) by.set(key, { pos: [], col: [] });
+      const { pos, col } = by.get(key);
       for (let i = 1; i < P.length - 1; i++) for (const q of [P[0], P[i + 1], P[i]]) { pos.push(q[0], mk.y, q[1]); col.push(c.r, c.g, c.b); }
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, std({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
-    m.receiveShadow = true;
-    this.group.add(m);
+    const mat = std({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    for (const { pos, col } of by.values()) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat);
+      m.receiveShadow = true;
+      this.addTile(m, CITY_OPT.MARK_FAR);
+    }
   }
 
   buildBuildings() {
     const by = new Map(), c = new THREE.Color(), roof = new THREE.Color();
     for (const b of this.city.buildings) {
-      if (!by.has(b.style)) by.set(b.style, { pos: [], nrm: [], uv: [], col: [] });
-      const A = by.get(b.style), [cw, ch] = CELL[b.style] || CELL.brick;
+      const key = b.style + (this.opt ? '|' + tileKey((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2) : '');
+      if (!by.has(key)) by.set(key, { style: b.style, pos: [], nrm: [], uv: [], col: [] });
+      const A = by.get(key), [cw, ch] = CELL[b.style] || CELL.brick;
       c.set(b.color); roof.copy(c).multiplyScalar(0.55);
       const { x0, x1, z0, z1, y0, y1 } = b;
       const quad = (p, n, uv, col) => {
@@ -171,23 +192,29 @@ export class CityView {
       quad([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], [-1, 0, 0], [[0, 0], [U(z1 - z0), 0], [U(z1 - z0), V(y1)], [0, V(y1)]], c);
       quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], [0, 1, 0], [[0.004, 0.004], [0.004, 0.004], [0.004, 0.004], [0.004, 0.004]], roof);
     }
-    for (const [style, A] of by) {
+    const mats = new Map();
+    for (const A of by.values()) {
+      const style = A.style;
+      if (!mats.has(style)) mats.set(style, std({ map: facadeTexture(style), vertexColors: true, roughness: style === 'tower' ? 0.35 : 0.85, metalness: style === 'tower' ? 0.25 : 0 }));
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(A.pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(A.nrm, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(A.uv, 2));
       g.setAttribute('color', new THREE.Float32BufferAttribute(A.col, 3));
-      const m = new THREE.Mesh(g, std({ map: facadeTexture(style), vertexColors: true, roughness: style === 'tower' ? 0.35 : 0.85, metalness: style === 'tower' ? 0.25 : 0 }));
+      const m = new THREE.Mesh(g, mats.get(style));
       m.castShadow = true; m.receiveShadow = true;
-      this.group.add(m);
+      this.addTile(m, CITY_OPT.FAR);
     }
   }
 
   buildRoofs() {
-    const pos = [], col = [], c = new THREE.Color();
+    const by = new Map(), c = new THREE.Color();
     for (const r of this.city.roofs) {
       c.set(r.color);
       const { x, z, hx, hz, y, h } = r;
+      const key = this.opt ? tileKey(x, z) : '';
+      if (!by.has(key)) by.set(key, { pos: [], col: [] });
+      const { pos, col } = by.get(key);
       // ridge along the long axis
       const alongX = r.axis === 'x';
       const P = alongX
@@ -197,13 +224,16 @@ export class CityView {
       if (alongX) { tri(P.a, P.r1, P.r2); tri(P.a, P.r2, P.b); tri(P.c, P.r2, P.r1); tri(P.c, P.r1, P.d); tri(P.d, P.r1, P.a); tri(P.b, P.r2, P.c); }
       else { tri(P.a, P.r1, P.d); tri(P.r1, P.r2, P.d); tri(P.b, P.c, P.r1); tri(P.r1, P.c, P.r2); tri(P.a, P.b, P.r1); tri(P.c, P.d, P.r2); }
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, std({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, flatShading: true }));
-    m.castShadow = true; m.receiveShadow = true;
-    this.group.add(m);
+    const mat = std({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, flatShading: true });
+    for (const { pos, col } of by.values()) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mat);
+      m.castShadow = true; m.receiveShadow = true;
+      this.addTile(m, CITY_OPT.FAR);
+    }
   }
 
   buildProps() {
@@ -234,7 +264,37 @@ export class CityView {
     this.update();
   }
 
-  update() {
+  // (opt) which props are near enough to draw: those get packed at the front of their instanced mesh
+  // and the mesh draws only that many; the rest aren't drawn (or posed) at all
+  cullProps(cam) {
+    const far2 = CITY_OPT.PROP_FAR ** 2;
+    for (const m of this.meshes.values()) m.userData.next = 0;
+    for (const p of this.city.props.list) {
+      const n = p.nodes[0], near = (n.x - cam.x) ** 2 + (n.z - cam.z) ** 2 < far2;
+      for (const v of p.view) {
+        const i = near ? v.m.userData.next++ : -1;
+        if (i !== v.i) { v.i = i; if (near) p.dirty = Math.max(p.dirty, 1); }
+      }
+    }
+    for (const m of this.meshes.values()) {
+      m.count = m.userData.next;
+      // instance colours (signal bulbs) moved about: back to white, the bulbs are recoloured every frame
+      if (m.instanceColor) { m.instanceColor.array.fill(1); m.instanceColor.needsUpdate = true; }
+    }
+  }
+
+  update(cam) {
+    if (this.opt && cam) {
+      // draw distance for whole tiles (their own bounding sphere), and every 15 frames for the props
+      for (const t of this.tiles) {
+        const S = t.mesh.geometry.boundingSphere;
+        t.mesh.visible = Math.hypot(S.center.x - cam.x, S.center.z - cam.z) - S.radius < t.far;
+      }
+      if (!this._cull || ++this._cull > 15 || Math.hypot(cam.x - this._cx, cam.z - this._cz) > 25) {
+        this._cull = 1; this._cx = cam.x; this._cz = cam.z;
+        this.cullProps(cam);
+      }
+    }
     const touched = new Set();
     for (const p of this.city.props.list) {
       if (!p.awake && p.dirty <= 0) continue;
@@ -246,6 +306,7 @@ export class CityView {
     const city = this.city;
     let bm = null;
     for (const { p, v } of this.bulbs) {
+      if (v.i < 0) continue;
       const s = p.freed ? 'off' : city.signal(p.signal.inter, p.signal.axis);
       const on = s === v.pt.bulb;
       v.m.setColorAt(v.i, BULB[v.pt.bulb][on ? 0 : 1]);
@@ -255,6 +316,7 @@ export class CityView {
   }
 
   pose(p, v) {
+    if (v.i < 0) return; // (not drawn: too far away)
     const N = p.nodes, pt = v.pt;
     const T = this._t || (this._t = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), X: new THREE.Vector3(), Y: new THREE.Vector3(), Z: new THREE.Vector3(), M: new THREE.Matrix4(), q: new THREE.Quaternion(), s: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) });
     const cen = (g, out) => {
@@ -287,6 +349,6 @@ export class CityView {
         0, 0, 0, 1,
       );
     }
-    v.m.setMatrixAt(v.i, T.M);
+    if (v.i >= 0) v.m.setMatrixAt(v.i, T.M);
   }
 }

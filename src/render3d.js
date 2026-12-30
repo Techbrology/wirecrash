@@ -1,7 +1,7 @@
 // three.js renderer: rigged car bodies deformed by the soft-body nodes, plus optional wire overlay.
 import * as THREE from '../vendor/three/three.min.js';
 import { skinWeights, skin, DETACHABLE as DETACH_PARTS } from './models.js';
-import { CityView } from './cityview.js';
+import { CityView, CITY_OPT } from './cityview.js';
 import { GhostView } from './ghostview.js';
 
 const BOLT = new THREE.Color('#ffd23f');
@@ -392,32 +392,44 @@ export class Renderer {
     // the overlapping collision boxes of that kind are skipped here
     const walls = world.road && world.road.walls;
     // merge every collider of a kind into one mesh (a race track has hundreds of barrier pieces)
-    const byKind = new Map(), edges = [], stripes = [];
+    // (with city optimisation, one mesh per kind per city tile, so tiles out of view are skipped)
+    const tiled = this.cityOpt && world.city, tileOf = (g) => {
+      if (!tiled) return '';
+      const a = g.attributes.position.array; let x = 0, z = 0;
+      for (let i = 0; i < a.length; i += 3) { x += a[i]; z += a[i + 2]; }
+      const n = a.length / 3 || 1;
+      return '|' + Math.floor(x / n / CITY_OPT.TILE) + ',' + Math.floor(z / n / CITY_OPT.TILE);
+    };
+    const byKind = new Map(), edges = new Map(), stripes = [];
     for (const cv of world.convexes) {
       if (walls && cv.kind.startsWith('barrier')) continue;
       if (cv.kind === 'building') continue; // the city draws its own, with windows
       const g = convexGeometry(cv);
-      const k = STATIC_MAT[cv.kind] ? cv.kind : 'block';
-      if (!byKind.has(k)) byKind.set(k, { pos: [], nrm: [] });
-      const acc = byKind.get(k);
+      const k = STATIC_MAT[cv.kind] ? cv.kind : 'block', t = tileOf(g);
+      if (!byKind.has(k + t)) byKind.set(k + t, { k, pos: [], nrm: [] });
+      const acc = byKind.get(k + t);
       acc.pos.push(g.attributes.position.array); acc.nrm.push(g.attributes.normal.array);
-      if (!cv.kind.startsWith('barrier')) edges.push(new THREE.EdgesGeometry(g, 25).attributes.position.array);
+      if (!cv.kind.startsWith('barrier')) { if (!edges.has(t)) edges.set(t, []); edges.get(t).push(new THREE.EdgesGeometry(g, 25).attributes.position.array); }
       g.dispose();
       if (cv.stripes) for (const [a, b] of cv.stripes) stripes.push(...a, ...b);
     }
     const cat = (arrs) => { const out = new Float32Array(arrs.reduce((n, a) => n + a.length, 0)); let o = 0; for (const a of arrs) { out.set(a, o); o += a.length; } return out; };
-    for (const [k, acc] of byKind) {
+    this.staticTiles = [];
+    for (const acc of byKind.values()) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(cat(acc.pos), 3));
       g.setAttribute('normal', new THREE.BufferAttribute(cat(acc.nrm), 3));
-      const m = new THREE.Mesh(g, STATIC_MAT[k]);
+      const m = new THREE.Mesh(g, STATIC_MAT[acc.k]);
       m.castShadow = true; m.receiveShadow = true;
       grp.add(m);
+      if (tiled) { g.computeBoundingSphere(); this.staticTiles.push(m); }
     }
-    if (edges.length) {
+    for (const arrs of edges.values()) {
       const eg = new THREE.BufferGeometry();
-      eg.setAttribute('position', new THREE.BufferAttribute(cat(edges), 3));
-      grp.add(new THREE.LineSegments(eg, edgeMat));
+      eg.setAttribute('position', new THREE.BufferAttribute(cat(arrs), 3));
+      const l = new THREE.LineSegments(eg, edgeMat);
+      grp.add(l);
+      if (tiled) { eg.computeBoundingSphere(); this.staticTiles.push(l); }
     }
     if (stripes.length) {
       const sg = new THREE.BufferGeometry();
@@ -442,7 +454,9 @@ export class Renderer {
       }
     }
     if (world.road) grp.add(roadMesh(world.road));
-    this.cityView = world.city ? new CityView(world.city, world) : null;
+    this.cityView = world.city ? new CityView(world.city, world, !!this.cityOpt) : null;
+    // with city optimisation the haze comes in closer, hiding where the drawing stops
+    this.scene.fog.near = tiled ? 110 : 140; this.scene.fog.far = tiled ? CITY_OPT.FAR + 40 : 650;
     if (this.cityView) grp.add(this.cityView.group);
     const tr = world.city && world.city.traffic;
     this.ghostView = tr && tr.ghosts ? new GhostView(this, tr) : null;
@@ -774,6 +788,14 @@ export class Renderer {
     return this.frustum.intersectsSphere(sphere) || (this.gl.shadowMap.enabled && this.shadowFrustum.intersectsSphere(sphere));
   }
 
+  // city optimisation on or off: the city's drawing is rebuilt (next frame)
+  setCityOpt(on) {
+    on = !!on;
+    if (this.cityOpt === on) return;
+    this.cityOpt = on;
+    if (this.world && this.world.city) this.world = null;
+  }
+
   // shadow quality: 'high' (2048 map), 'low' (1024) or 'off'
   setShadows(q) {
     const on = q !== 'off', gl = this.gl, sun = this.sun;
@@ -801,7 +823,11 @@ export class Renderer {
   draw(world, cars, particles, opts = {}) {
     this.frameNo = (this.frameNo || 0) + 1;
     if (world !== this.world) this.buildWorld(world);
-    if (this.cityView) this.cityView.update();
+    if (this.cityView) this.cityView.update(this.camera.position);
+    if (this.staticTiles && this.staticTiles.length) {
+      const cp = this.camera.position;
+      for (const m of this.staticTiles) { const S = m.geometry.boundingSphere; m.visible = Math.hypot(S.center.x - cp.x, S.center.z - cp.z) - S.radius < CITY_OPT.FAR; }
+    }
     if (this.ghostView) this.ghostView.update();
     for (const car of cars) {
       let v = this.carViews.get(car);
