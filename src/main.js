@@ -850,6 +850,7 @@ const MAX_FRAME = 0.1;
 const res = { gap: 1 / 60, cpu: 0, t: 0 };
 // lower the resolution a little (never below 80%) when the GPU can't keep up; can be turned off
 let autoRes = localStorage.getItem('wirecrash.autoRes') !== '0';
+const renderList = [];
 function adaptRes(gap, cpu) {
   if (!autoRes) { if (renderer.resScale < 1) renderer.setResScale(1); return; }
   if (gap > 0.1) return; // tab was hidden, or a hitch
@@ -880,7 +881,11 @@ function frame(now) {
   }
   if (S.net) S.net.postFrame(real);
   updateCamera(real);
-  renderer.draw(S.world, S.started ? (S.city && S.city.traffic ? S.cars.concat(S.city.traffic.dormant) : S.cars) : [S.player], S.particles, { player: S.player, fx: S.fx });
+  // (one list kept between frames rather than a new one each time)
+  let drawList = S.cars;
+  if (!S.started) { renderList.length = 0; renderList.push(S.player); drawList = renderList; }
+  else if (S.city && S.city.traffic) { renderList.length = 0; for (const c of S.cars) renderList.push(c); S.city.traffic.addDormant(renderList); drawList = renderList; }
+  renderer.draw(S.world, drawList, S.particles, { player: S.player, fx: S.fx });
   updateHUD(real);
   updateLabels();
   const p = S.player;
@@ -944,6 +949,18 @@ autoResEl.addEventListener('click', () => {
   autoResEl.blur();
 });
 updateAutoResUI();
+// shadow quality (persists): high, low or off
+const shadowsEl = $('shadows');
+let shadowQ = localStorage.getItem('wirecrash.shadows') || 'high';
+const applyShadows = () => {
+  renderer.setShadows(shadowQ);
+  for (const b of shadowsEl.querySelectorAll('button')) b.classList.toggle('on', b.dataset.q === shadowQ);
+};
+shadowsEl.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  shadowQ = b.dataset.q; localStorage.setItem('wirecrash.shadows', shadowQ); applyShadows(); b.blur();
+});
+applyShadows();
 // every past version, playable (opens in a new tab so this game keeps running)
 $('versionsbtn').addEventListener('click', (e) => { window.open('versions.html', '_blank', 'noopener'); e.currentTarget.blur(); });
 

@@ -56,6 +56,8 @@ export class TrafficManager {
 
   // cars to draw that aren't in the world: damaged cars driving on as ghosts, and wrecks out of range
   get dormant() { return this.drivers.filter((d) => d.car && !d.live).map((d) => d.car); }
+  // the same, added to a list you keep (no new arrays every frame)
+  addDormant(out) { for (const d of this.drivers) if (d.car && !d.live) out.push(d.car); return out; }
 
   update(dt, humans) {
     const D = this.drivers;

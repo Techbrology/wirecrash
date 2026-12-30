@@ -68,6 +68,23 @@ function convexGeometry(cv) {
   return g;
 }
 
+// upload only the first n values of a buffer attribute (nothing at all when it's empty)
+function upload(attr, n) {
+  if (n <= 0) return;
+  attr.clearUpdateRanges(); attr.addUpdateRange(0, n);
+  attr.needsUpdate = true;
+}
+
+// world normals -> the car's own frame (R transposed), to keep and turn with the car
+function unrotateNormals(src, dst, R) {
+  for (let i = 0; i < src.length; i += 3) {
+    const x = src[i], y = src[i + 1], z = src[i + 2];
+    dst[i] = R[0] * x + R[3] * y + R[6] * z;
+    dst[i + 1] = R[1] * x + R[4] * y + R[7] * z;
+    dst[i + 2] = R[2] * x + R[5] * y + R[8] * z;
+  }
+}
+
 function rotateNormals(src, dst, R) {
   for (let i = 0; i < src.length; i += 3) {
     const x = src[i], y = src[i + 1], z = src[i + 2];
@@ -652,24 +669,36 @@ export class Renderer {
       // skip re-skinning while the car (and its loose panels) sit still
       let sig = 0;
       for (const n of car.shell) sig += n.x * 1.3 + n.y * 1.7 + n.z;
-      for (const p of Object.values(car.parts)) for (const n of p.nodes) sig += n.x + n.y * 2.1 + n.z * 0.7;
+      const parts = v.partList || (v.partList = Object.values(car.parts));
+      for (const p of parts) for (const n of p.nodes) sig += n.x + n.y * 2.1 + n.z * 0.7;
       const moved = !(Math.abs(sig - v.sig) < 1e-5);
       v.sig = sig;
       if (!v.dented) v.dented = car.structBeams.some((b) => Math.abs(b.rest / b.rest0 - 1) > 0.006 || b.broken);
       if (moved) {
         // car rotation (model x = car's left = -r)
         const f = car.f, u = car.u, r = car.r;
-        const R = [-r.x, u.x, f.x, -r.y, u.y, f.y, -r.z, u.z, f.z];
-        for (const ch of v.chunks) {
-          if (ch.broken) continue;
+        const R = v.R || (v.R = new Float32Array(9));
+        R[0] = -r.x; R[1] = u.x; R[2] = f.x; R[3] = -r.y; R[4] = u.y; R[5] = f.y; R[6] = -r.z; R[7] = u.z; R[8] = f.z;
+        // a dent changes the shape slowly next to how fast the car turns: work a dented chunk's normals out
+        // afresh every few frames (staggered between chunks), and in between turn the ones we kept with the car.
+        // Torn-off panels tumble on their own, so they're worked out every frame. Right after a new hit, every frame.
+        const fresh = this.frameNo - (v.hitFrame ?? -99) < 20;
+        if (car.body.brokenCount !== v.broken0) v.hitFrame = this.frameNo;
+        v.broken0 = car.body.brokenCount;
+        v.chunks.forEach((ch, ci) => {
+          if (ch.broken) return;
           skin(ch.sk, ch.nodes, ch.pos);
-          const g = ch.mesh.geometry;
+          const g = ch.mesh.geometry, nrm = g.attributes.normal;
           g.attributes.position.needsUpdate = true;
           const free = ch.part && !ch.part.attached;
-          if (v.dented || free) g.computeVertexNormals();
-          else rotateNormals(ch.src.nrm, g.attributes.normal.array, R);
-          g.attributes.normal.needsUpdate = true;
-        }
+          if (free) g.computeVertexNormals();
+          else if (!v.dented) rotateNormals(ch.src.nrm, nrm.array, R);
+          else if (fresh || !ch.localNrm || (this.frameNo + ci) % 4 === 0) {
+            g.computeVertexNormals();
+            unrotateNormals(nrm.array, ch.localNrm || (ch.localNrm = new Float32Array(nrm.array.length)), R);
+          } else rotateNormals(ch.localNrm, nrm.array, R);
+          nrm.needsUpdate = true;
+        });
       }
       // glass
       for (const ch of v.chunks) {
@@ -685,9 +714,11 @@ export class Renderer {
     this.updateFlames(v);
     if (v.wheels) {
       const f = car.f, r = car.r, u = car.u;
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), spinQ = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0);
-      const H = new THREE.Vector3(), U = new THREE.Vector3(u.x, u.y, u.z), A = new THREE.Vector3(), U2 = new THREE.Vector3();
-      const JX = new THREE.Vector3(), JY = new THREE.Vector3(), JZ = new THREE.Vector3(), q2 = new THREE.Quaternion();
+      const T = this._wt || (this._wt = { m: new THREE.Matrix4(), q: new THREE.Quaternion(), spinQ: new THREE.Quaternion(), X: new THREE.Vector3(1, 0, 0),
+        H: new THREE.Vector3(), U: new THREE.Vector3(), A: new THREE.Vector3(), U2: new THREE.Vector3(),
+        JX: new THREE.Vector3(), JY: new THREE.Vector3(), JZ: new THREE.Vector3(), q2: new THREE.Quaternion() });
+      const { m, q, spinQ, X, H, U, A, U2, JX, JY, JZ, q2 } = T;
+      U.set(u.x, u.y, u.z);
       car.wheels.forEach((w, i) => {
         const mesh = v.wheels[i], n = w.node;
         const ang = n.links > 0 ? w.ang : 0;
@@ -714,7 +745,7 @@ export class Renderer {
       });
     }
     if (v.lines.visible) {
-      const P = v.lpos, C = v.lcol, base = v.base, c = new THREE.Color();
+      const P = v.lpos, C = v.lcol, base = v.base, c = this._lc || (this._lc = new THREE.Color());
       let k = 0;
       const put = (b, bolt) => {
         if (b.broken || b.pushOnly || b.pullOnly || k >= P.length) return;
@@ -728,17 +759,32 @@ export class Renderer {
         k += 6;
       };
       for (const b of car.body.beams) put(b, b.bolt);
-      for (const p of Object.values(car.parts)) if (!p.attached) for (const b of p.beams) put(b, false);
+      for (const p of v.partList || (v.partList = Object.values(car.parts))) if (!p.attached) for (const b of p.beams) put(b, false);
       const g = v.lines.geometry;
       g.setDrawRange(0, k / 3);
-      g.attributes.position.needsUpdate = true;
-      g.attributes.color.needsUpdate = true;
+      upload(g.attributes.position, k); upload(g.attributes.color, k);
     }
   }
 
   // is this sphere in the camera's view or in the sun's shadow box (as of the last frame)?
   sees(sphere) {
-    return this.frustum.intersectsSphere(sphere) || this.shadowFrustum.intersectsSphere(sphere);
+    return this.frustum.intersectsSphere(sphere) || (this.gl.shadowMap.enabled && this.shadowFrustum.intersectsSphere(sphere));
+  }
+
+  // shadow quality: 'high' (2048 map), 'low' (1024) or 'off'
+  setShadows(q) {
+    const on = q !== 'off', gl = this.gl, sun = this.sun;
+    if (gl.shadowMap.enabled !== on) {
+      gl.shadowMap.enabled = on;
+      // every material has to be rebuilt with (or without) shadow lookups
+      this.scene.traverse((o) => { const m = o.material; if (m) for (const x of Array.isArray(m) ? m : [m]) x.needsUpdate = true; });
+    }
+    sun.castShadow = on;
+    const size = q === 'low' ? 1024 : 2048;
+    if (sun.shadow.mapSize.x !== size) {
+      sun.shadow.mapSize.set(size, size);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    }
   }
 
   // screen position of a world point: [x, y] in CSS pixels, or null if behind the camera
@@ -750,6 +796,7 @@ export class Renderer {
   }
 
   draw(world, cars, particles, opts = {}) {
+    this.frameNo = (this.frameNo || 0) + 1;
     if (world !== this.world) this.buildWorld(world);
     if (this.cityView) this.cityView.update();
     if (this.ghostView) this.ghostView.update();
@@ -765,29 +812,25 @@ export class Renderer {
     }
     // sparks
     let k = 0;
+    const SP = this.sparkPos, SC = this.sparkCol;
+    const put6 = (A, i, a, b, c, d, e, f) => { A[i] = a; A[i + 1] = b; A[i + 2] = c; A[i + 3] = d; A[i + 4] = e; A[i + 5] = f; };
     for (const p of particles) {
-      if (k >= this.sparkPos.length) break;
+      if (k >= SP.length) break;
       const s = 0.03;
-      if (p.dx !== undefined) {
-        // jet streaks: orientation comes from the exhaust pipe (or jet axis), so drifting doesn't skew them
-        this.sparkPos.set([p.x, p.y, p.z, p.x + p.dx, p.y + p.dy, p.z + p.dz], k);
-      } else {
-        this.sparkPos.set([p.x, p.y, p.z, p.x - p.vx * s, p.y - p.vy * s, p.z - p.vz * s], k);
-      }
+      if (p.glass) put6(SP, k, p.x, p.y, p.z, p.x + 0.04, p.y + 0.03, p.z + 0.02);
+      // jet streaks: orientation comes from the exhaust pipe (or jet axis), so drifting doesn't skew them
+      else if (p.dx !== undefined) put6(SP, k, p.x, p.y, p.z, p.x + p.dx, p.y + p.dy, p.z + p.dz);
+      else put6(SP, k, p.x, p.y, p.z, p.x - p.vx * s, p.y - p.vy * s, p.z - p.vz * s);
       if (p.glass) {
         const a = Math.min(1, p.life) * 0.8;
-        this.sparkPos.set([p.x, p.y, p.z, p.x + 0.04, p.y + 0.03, p.z + 0.02], k);
-        this.sparkCol.set([0.7 * a, 0.9 * a, a, 0.5 * a, 0.7 * a, 0.8 * a], k);
-      } else {
-        const hot = p.life > 0.25;
-        this.sparkCol.set(hot ? [1, 0.95, 0.7, 1, 0.6, 0.2] : [1, 0.5, 0.1, 0.4, 0.1, 0], k);
-      }
+        put6(SC, k, 0.7 * a, 0.9 * a, a, 0.5 * a, 0.7 * a, 0.8 * a);
+      } else if (p.life > 0.25) put6(SC, k, 1, 0.95, 0.7, 1, 0.6, 0.2);
+      else put6(SC, k, 1, 0.5, 0.1, 0.4, 0.1, 0);
       k += 6;
     }
     const sg = this.sparks.geometry;
     sg.setDrawRange(0, k / 3);
-    sg.attributes.position.needsUpdate = true;
-    sg.attributes.color.needsUpdate = true;
+    upload(sg.attributes.position, k); upload(sg.attributes.color, k);
 
     // smoke / dust / debris
     if (opts.fx) {
@@ -799,20 +842,20 @@ export class Renderer {
         P[n * 3] = p.x; P[n * 3 + 1] = p.y; P[n * 3 + 2] = p.z;
         Z[n] = p.size * (1 + p.grow * t);
         if (p.kind === 'debris') {
-          C.set([p.shade, p.shade, p.shade * 1.05, Math.min(1, (1 - t) * 4)], n * 4); X[n] = 0;
+          const o = n * 4; C[o] = p.shade; C[o + 1] = p.shade; C[o + 2] = p.shade * 1.05; C[o + 3] = Math.min(1, (1 - t) * 4); X[n] = 0;
         } else if (p.kind === 'water') {
-          C.set([0.72, 0.84, 0.95, 0.55 * Math.min(1, p.life * 10) * (1 - t)], n * 4); X[n] = 1;
+          const o = n * 4; C[o] = 0.72; C[o + 1] = 0.84; C[o + 2] = 0.95; C[o + 3] = 0.55 * Math.min(1, p.life * 10) * (1 - t); X[n] = 1;
         } else {
           const fade = Math.min(1, p.life * 8) * (1 - t);
           const a = p.kind === 'wreck' ? 0.6 : p.kind === 'smoke' ? 0.5 : 0.42;
           const r = p.kind === 'dust' ? p.shade * 1.08 : p.shade, g = p.kind === 'dust' ? p.shade * 0.98 : p.shade, b = p.kind === 'dust' ? p.shade * 0.85 : p.shade * 1.02;
-          C.set([r, g, b, a * fade], n * 4); X[n] = 1;
+          const o = n * 4; C[o] = r; C[o + 1] = g; C[o + 2] = b; C[o + 3] = a * fade; X[n] = 1;
         }
         n++;
       }
       const g = this.fxPoints.geometry;
       g.setDrawRange(0, n);
-      for (const k of ['position', 'color', 'size', 'soft']) g.attributes[k].needsUpdate = true;
+      upload(g.attributes.position, n * 3); upload(g.attributes.color, n * 4); upload(g.attributes.size, n); upload(g.attributes.soft, n);
     }
 
     // camera
