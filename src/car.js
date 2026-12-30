@@ -47,6 +47,10 @@ export const TUNE = {
   loadSens: 0.1,   // tires grip a little less per kg as load rises (load transfer costs grip)
   toeGain: 0.75,   // how much a bent corner steers its wheel
   maxSteer: 0.55,
+  // suspension: how high above the road the tyre forces act on the body (dive, squat and body roll),
+  // and how soft the springs between the wheels and the body are
+  rollHeight: 0.8,
+  springSoft: 3.5,
   gripFront: 0.94,
   gripRear: 1.08,
 };
@@ -54,6 +58,7 @@ export const TUNE = {
 // how far (m) a panel can be pulled or pushed off its mounts before a bolt lets go
 // permanent strain of the metal around a mount that tears the bolt out
 export const ANCHOR_CRUSH = 0.26;
+const PRELOAD = 2.2; // how much of the softer springs' extra sag the preload takes back
 export const DOOR_LATCH = 0.045; // how far (m) a door's latch can be pulled or pushed before it lets go
 export const HINGE_BREAK = 0.4; // hinges are strong: they tear only in big hits
 export const PART_BREAK = { bumperF: 0.13, bumperR: 0.13, hood: 0.17, trunk: 0.17, doorL: 0.17, doorR: 0.17 };
@@ -232,6 +237,17 @@ export class Car {
       this.inertia = { pitch: Ip, roll: Ir, yaw: Iy, sz: Math.max(0.2, sz), sx: Math.max(0.2, sx) };
     }
 
+    // suspension: the body's front/rear and left/right halves, which the tyres' weight transfer tips
+    {
+      let cz = 0, mz = 0;
+      for (const n of shell) { cz += n.local[2] * n.mass; mz += n.mass; }
+      cz /= mz;
+      const half = (f) => { const ns = shell.filter(f); return { ns, m: ns.reduce((a, n) => a + n.mass, 0) }; };
+      this.susp = { front: half((n) => n.local[1] > LAT.ys[0] - 0.01 && n.local[2] > cz), rear: half((n) => n.local[1] > LAT.ys[0] - 0.01 && n.local[2] < cz),
+        left: half((n) => n.local[1] > LAT.ys[0] - 0.01 && n.local[0] > 0.05), right: half((n) => n.local[1] > LAT.ys[0] - 0.01 && n.local[0] < -0.05),
+        track: 2 * this.wheels.reduce((a, w) => a + Math.abs(w.node.local[0]), 0) / this.wheels.length, M: mz,
+        wheelM: this.wheels.reduce((a, w) => a + w.node.mass, 0) };
+    }
     this.pos = { x, y, z }; this.vel = { x: 0, y: 0, z: 0 };
     this.f = { x: s, y: 0, z: c }; this.r = { x: -c, y: 0, z: s }; this.u = { x: 0, y: 1, z: 0 };
     this.speed = speed; this.speedAbs = Math.abs(speed);
@@ -424,7 +440,7 @@ export class Car {
     const shell = 2e-5 * Math.pow(400, s) * (this.detail === 'fine' ? FINE_COMPLIANCE.value : 1);
     for (const b of this.body.beams) {
       const wheel = b.a.wheel || b.b.wheel;
-      b.compliance = wheel ? shell * 2.5 + 2e-4 : shell;
+      b.compliance = wheel ? shell * 2.5 * TUNE.springSoft + 2e-4 : shell;
       if (!wheel && !b.bolt) b.yieldS = 0.015 + 0.04 * s; // stiffer metal dents at smaller stretch
     }
   }
@@ -714,6 +730,7 @@ export class Car {
       if (this.fold > 0.5) return; // folded wheels give no traction
     }
     if (this.u.y < 0.25) return; // on its side / roof: no traction
+    let tfx = 0, tfy = 0, tfz = 0; // total tyre push this substep (momentum), for the weight transfer below
     for (const w of this.wheels) {
       const n = w.node;
       const scale = w.scale;
@@ -772,8 +789,39 @@ export class Car {
       // how hard this tire is sliding (m/s), for smoke and sound
       w.slip = Math.max(Math.abs(vl + dvl), hand ? Math.abs(vf) : 0);
       const ax = (hx * dvf + sx * dvl) * h, ay = (hy * dvf + sy * dvl) * h, az = (hz * dvf + sz * dvl) * h;
-      for (const c of w.cluster) { c.px -= ax; c.py -= ay; c.pz -= az; }
+      for (const c of w.cluster) { c.px -= ax; c.py -= ay; c.pz -= az; tfx += ax * c.mass; tfy += ay * c.mass; tfz += az * c.mass; }
     }
+    this.weightTransfer(tfx, tfy, tfz, h);
+  }
+
+  // The tyres push at the road, below the body's centre of mass, so braking pitches the nose down,
+  // accelerating squats the tail and cornering rolls the body to the outside, onto its springs.
+  // An equal up/down push on the body's halves: it tips the car, it doesn't move it.
+  weightTransfer(px, py, pz, h) {
+    const S = this.susp;
+    if (!S) return;
+    const F = this.f, R = this.r, U = this.u;
+    // spring preload: softer springs would let the body sag, so they push the body up off the wheels
+    // (and the wheels down) by the extra, keeping the ride height
+    const pre = GRAVITY * PRELOAD * (1 - 1 / Math.max(1, TUNE.springSoft / 2.5)) * Math.max(0, U.y);
+    if (pre > 0) {
+      const db = pre * h * h, dw = -pre * S.M / S.wheelM * h * h;
+      for (const n of this.shell) { if (n.links <= 0) continue; n.x += U.x * db; n.y += U.y * db; n.z += U.z * db; }
+      for (const w of this.wheels) { const n = w.node; if (n.links <= 0) continue; n.x += U.x * dw; n.y += U.y * dw; n.z += U.z * dw; }
+    }
+    if (TUNE.rollHeight <= 0) return;
+    // the tyres' acceleration of the car along its nose and to its right (m/s^2)
+    const aF = (px * F.x + py * F.y + pz * F.z) / (S.M * h * h), aR = (px * R.x + py * R.y + pz * R.z) / (S.M * h * h);
+    const H = TUNE.rollHeight;
+    const push = (half, f) => { // f: force along up (N per kg of the whole car)
+      if (!half.m) return;
+      const d = (f * S.M / half.m) * h * h;
+      for (const n of half.ns) { if (n.links <= 0) continue; n.x += U.x * d; n.y += U.y * d; n.z += U.z * d; }
+    };
+    const pitch = aF * H / Math.max(1, this.wheelbase); // braking (aF < 0): nose down, tail up
+    push(S.front, pitch * 0.5); push(S.rear, -pitch * 0.5);
+    const roll = aR * H / Math.max(0.8, S.track);       // pulled left (aR < 0): the right side sinks
+    push(S.right, roll * 0.5); push(S.left, -roll * 0.5);
   }
 
   // 0..1 structural integrity
