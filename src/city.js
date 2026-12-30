@@ -96,7 +96,7 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
   const props = new Props(world);
   const city = {
     props, marks: [], buildings: [], roofs: [], inters: new Map(), lots: [], parkedSpots: [], time: 0,
-    traffic: [], stats: { smashed: 0, wrecked: 0, redLights: 0 }, bounds: EDGE + 14,
+    traffic: [], stats: { smashed: 0, wrecked: 0, redLights: 0 }, bounds: EDGE + 14, lifts: [],
   };
   world.city = city;
   const mark = (poly, color, y = 0.012) => city.marks.push({ poly, color, y });
@@ -328,12 +328,20 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
   }
 
   // ---------- the edge: outer sidewalk and a row of tall buildings ----------
+  const GAP = HW + SW; // the middle street runs on north through the edge, out to the highway
   for (const s of [-1, 1]) {
-    add(curbSlab(chamferRect(-EDGE, s > 0 ? L + HW : -EDGE, EDGE, s > 0 ? EDGE : -L - HW, [0, 0, 0, 0])));
+    if (s > 0) {
+      add(curbSlab(chamferRect(-EDGE, L + HW, -HW, EDGE, [0, 0, 0, 0])));
+      add(curbSlab(chamferRect(HW, L + HW, EDGE, EDGE, [0, 0, 0, 0])));
+    } else add(curbSlab(chamferRect(-EDGE, -EDGE, EDGE, -L - HW, [0, 0, 0, 0])));
     add(curbSlab(chamferRect(s > 0 ? L + HW : -EDGE, -L - HW, s > 0 ? EDGE : -L - HW, L + HW, [0, 0, 0, 0])));
     for (let a = -EDGE; a < EDGE - 1; ) {
       const w = 14 + rnd() * 16, b = Math.min(EDGE, a + w), h = 14 + rnd() * 30, st = rnd() < 0.5 ? 'brick' : 'tower';
-      building(a, s > 0 ? EDGE : -EDGE - 14, b, s > 0 ? EDGE + 14 : -EDGE, h, st, pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown));
+      const col = pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown);
+      if (s > 0 && a < GAP && b > -GAP) { // split around the opening
+        if (-GAP - a > 3) building(a, EDGE, -GAP, EDGE + 14, h, st, col);
+        if (b - GAP > 3) building(GAP, EDGE, b, EDGE + 14, h, st, col);
+      } else building(a, s > 0 ? EDGE : -EDGE - 14, b, s > 0 ? EDGE + 14 : -EDGE, h, st, col);
       building(s > 0 ? EDGE : -EDGE - 14, a, s > 0 ? EDGE + 14 : -EDGE, b, h * (0.8 + rnd() * 0.4), st, pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown));
       a = b + 0.6;
     }
@@ -341,7 +349,74 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
   // the outer sidewalk's street furniture: lamps facing the ring road
   for (const [n, t] of [[[0, 1], [1, 0]], [[0, -1], [-1, 0]], [[1, 0], [0, -1]], [[-1, 0], [0, 1]]]) {
     const C = [n[0] * (L + HW), n[1] * (L + HW)];
-    sides.push({ block: { type: 'outer' }, C, n: [-n[0], -n[1]], t, half: L - 10, gaps: [], outer: true });
+    sides.push({ block: { type: 'outer' }, C, n: [-n[0], -n[1]], t, half: L - 10, gaps: n[1] > 0 ? [[-GAP - 1, GAP + 1]] : [], outer: true });
+  }
+
+  buildHighway();
+  // ---------- past the north edge: an elevated highway with an on-ramp ----------
+  // (its own random numbers, so the city itself comes out exactly as before)
+  function buildHighway() {
+    const r2 = mulberry(seed + 101), pick2 = (a) => a[Math.floor(r2() * a.length)];
+    const H = 8, ZC = 230, HWD = 8;            // deck height, centre line, half width (4 lanes)
+    const X1 = 260, RAMP = 90;                 // deck runs -X1..X1, ramps down at both ends
+    const Z0 = ZC - HWD, Z1 = ZC + HWD;
+    const deck = (x0, x1, z0, z1) => add(boxConvex((x0 + x1) / 2, H - 0.3, (z0 + z1) / 2, (x1 - x0) / 2, 0.3, (z1 - z0) / 2, 0, false), 'concrete');
+    const rail = (x0, x1, z0, z1) => add(boxConvex((x0 + x1) / 2, H + 0.5, (z0 + z1) / 2, (x1 - x0) / 2, 0.5, (z1 - z0) / 2, 0, false), 'concrete');
+    const top = (x0, z0, x1, z1, color, y = 0.006) => rect(x0, z0, x1, z1, color, H + y);
+    // where two pieces meet (deck and ramp), the hidden joining faces must never push: a wheel rolling over
+    // the joint would catch on them (same as the seams between race track pieces)
+    const seam = (cv, sx) => { for (const p of cv.planes) if (Math.abs(p.x) > 0.9 && (!sx || Math.sign(p.x) === sx)) p.seam = true; return cv; };
+    // the deck, on a row of pillars down its middle
+    seam(deck(-X1, X1, Z0, Z1));
+    for (let x = -X1 + 16; x < X1 - 8; x += 32) add(prismConvex(x, ZC, 1.1, H - 0.6, 10), 'concrete');
+    top(-X1, Z0 + 0.4, X1, Z1 - 0.4, '#3b3e44');
+    for (const z of [ZC - 0.27, ZC + 0.09]) top(-X1, z, X1, z + 0.18, YEL, 0.012);
+    for (const z of [Z0 + 0.8, Z1 - 0.95]) top(-X1, z, X1, z + 0.15, WHT, 0.012);
+    for (let x = -X1 + 4; x < X1 - 4; x += 12) for (const z of [ZC - 4.07, ZC + 3.93]) top(x, z, x + 4, z + 0.14, WHT, 0.012);
+    // ramps down to the ground at both ends
+    seam(add(wedgeConvex(X1 + RAMP, ZC, 2 * HWD, RAMP, H, -Math.PI / 2), 'concrete'));
+    seam(add(wedgeConvex(-X1 - RAMP, ZC, 2 * HWD, RAMP, H, Math.PI / 2), 'concrete'));
+    // the on-ramp: right where the middle street comes out, turn right and climb east beside the deck,
+    // then a merge lane joins it
+    const OZ0 = Z0 - 8, OX0 = 14, OL = 80, MX1 = OX0 + OL + 44;
+    seam(add(wedgeConvex(OX0, (OZ0 + Z0) / 2, 8, OL, H, Math.PI / 2), 'concrete'));
+    seam(deck(OX0 + OL, MX1, OZ0, Z0), -1); // (its far end is a real end, behind a railing)
+    for (const x of [OX0 + OL + 10, MX1 - 10]) add(prismConvex(x, (OZ0 + Z0) / 2, 0.9, H - 0.6, 10), 'concrete');
+    top(OX0 + OL, OZ0 + 0.4, MX1, Z0 + 0.4, '#3b3e44');
+    for (let x = OX0 + OL + 2; x < MX1 - 4; x += 6) top(x, Z0 - 0.1, x + 3, Z0 + 0.05, WHT, 0.012);
+    // railings: the deck's edges (open where the merge lane joins), the merge lane's outside and end
+    rail(-X1, X1, Z1 - 0.4, Z1);
+    rail(-X1, OX0 + OL, Z0, Z0 + 0.4); rail(MX1, X1, Z0, Z0 + 0.4);
+    // the merge lane tapers: its outside railing angles in over the last 30 m and steers you onto the deck
+    const TX = MX1 - 30;
+    rail(OX0 + OL, TX, OZ0, OZ0 + 0.4);
+    {
+      const ax = MX1 - TX, az = Z0 - OZ0 - 0.4, len = Math.hypot(ax, az), yaw = -Math.atan2(az, ax);
+      add(boxConvex((TX + MX1) / 2, H + 0.5, OZ0 + 0.2 + az / 2, len / 2, 0.5, 0.2, yaw, false), 'concrete');
+    }
+    city.lifts.push({ x0: -X1, x1: X1, z0: Z0, z1: Z1, y: H }, { x0: OX0 + OL, x1: MX1, z0: OZ0, z1: Z0, y: H });
+
+    // the street out through the gap, and a street under the highway
+    for (const x of [-0.27, 0.09]) rect(x, L + HW + 6, x + 0.18, OZ0 - 6, YEL);
+    for (const z of [Z0 - 6, Z1 + 6]) rect(-X1 - RAMP, z, X1 + RAMP, z + 0.15, WHT);
+    for (let x = -X1 - RAMP + 4; x < X1 + RAMP - 4; x += 12) for (const z of [ZC - 3.5, ZC + 3.4]) rect(x, z, x + 4, z + 0.12, WHT);
+    // lamps along the deck
+    for (let x = -X1 + 30; x < X1 - 20; x += 40) {
+      props.add('streetlight', x, H, Z1 - 0.9, [0, 1]);
+      // (south side: not where the merge lane joins, nor past the deck's end)
+      const xs = x + 20;
+      if (xs < X1 - 20 && (xs < OX0 + OL - 2 || xs > MX1 + 2)) props.add('streetlight', xs, H, Z0 + 0.9, [0, -1]);
+    }
+
+    // a row of buildings beyond, with a sidewalk in front
+    const BZ = Z1 + 26;
+    add(curbSlab(chamferRect(-X1, BZ - SW, X1, BZ, [0, 0, 0, 0])));
+    for (let a = -X1; a < X1 - 1; ) {
+      const w = 16 + r2() * 18, b = Math.min(X1, a + w), h = 12 + r2() * 34, st = r2() < 0.5 ? 'brick' : 'tower';
+      building(a, BZ, b, BZ + 16, h, st, pick2(st === 'brick' ? PALETTE.midrise : PALETTE.downtown));
+      a = b + 0.6 + r2() * 3;
+    }
+    city.bounds = X1 + RAMP + 10; // the ground reaches out to the highway's ends
   }
 
   // ---------- street furniture along every sidewalk ----------

@@ -224,7 +224,7 @@ export const SCENARIOS = [
   {
     key: 'city',
     name: 'City',
-    blurb: 'Free roam downtown: traffic and signals, a park, a parking lot, a construction site with a ramp deck, and street furniture to flatten.',
+    blurb: 'Free roam downtown: traffic and signals, a park, a parking lot, a construction site with a ramp deck, an elevated highway past the north edge, and street furniture to flatten.',
     build(world, mp = null) {
       const host = hostsCars(mp);
       const city = buildCity(world, { host });
