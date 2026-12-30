@@ -77,7 +77,8 @@ export async function loadModels(base = 'assets/', io = null) {
   const getJSON = io ? io.json : async (p) => (await fetch(p)).json();
   const getBin = io ? io.bin : async (p) => (await fetch(p)).arrayBuffer();
   await Promise.all(MODEL_NAMES.map(async (name) => {
-    const [h, buf] = await Promise.all([getJSON(`${base}cars/${name}.json`), getBin(`${base}cars/${name}.bin`)]);
+    const asset = name + '-panels';
+    const [h, buf] = await Promise.all([getJSON(`${base}cars/${asset}.json`), getBin(`${base}cars/${asset}.bin`)]);
     const model = { name, materials: h.materials, wheels: h.wheels, chunks: [] };
     for (const c of h.chunks) {
       const pos = new Float32Array(buf, c.pos, c.verts * 3);
@@ -90,21 +91,27 @@ export async function loadModels(base = 'assets/', io = null) {
       chunk.brakeLights = brakeLightTriangles(chunk, h.materials[c.mat]);
       model.chunks.push(chunk);
     }
-    // half its length (traffic keeps its distance and stops at the line by this)
-    let z0 = Infinity, z1 = -Infinity;
-    for (const c of model.chunks) if (c.part === 'body') for (let i = 2; i < c.pos.length; i += 3) { if (c.pos[i] < z0) z0 = c.pos[i]; if (c.pos[i] > z1) z1 = c.pos[i]; }
-    model.halfLen = (z1 - z0) / 2;
-    let x1 = 0;
-    for (const c of model.chunks) if (c.part === 'body') for (let i = 0; i < c.pos.length; i += 3) x1 = Math.max(x1, Math.abs(c.pos[i]));
-    model.halfWid = Math.min(x1, 1.3);
-    model.lattice = fitLattice(model);
+    // A cosmetic recut carries the original rig, including traffic bounds.
+    if (h.rig) {
+      const { halfLen, halfWid, lattice, parts } = h.rig;
+      Object.assign(model, { halfLen, halfWid, lattice, parts });
+    } else {
+      // half its length (traffic keeps its distance and stops at the line by this)
+      let z0 = Infinity, z1 = -Infinity;
+      for (const c of model.chunks) if (c.part === 'body') for (let i = 2; i < c.pos.length; i += 3) { if (c.pos[i] < z0) z0 = c.pos[i]; if (c.pos[i] > z1) z1 = c.pos[i]; }
+      model.halfLen = (z1 - z0) / 2;
+      let x1 = 0;
+      for (const c of model.chunks) if (c.part === 'body') for (let i = 0; i < c.pos.length; i += 3) x1 = Math.max(x1, Math.abs(c.pos[i]));
+      model.halfWid = Math.min(x1, 1.3);
+      model.lattice = fitLattice(model);
+      model.parts = {};
+      for (const p of DETACHABLE) {
+        const verts = model.chunks.filter((c) => c.part === p).map((c) => c.pos);
+        if (verts.length) model.parts[p] = { nodes: partNodes(p, verts) };
+      }
+    }
     model.lattices = { std: model.lattice, fine: refineLattice(model.lattice) };
     model.exhaust = exhaustTips(model);
-    model.parts = {};
-    for (const p of DETACHABLE) {
-      const verts = model.chunks.filter((c) => c.part === p).map((c) => c.pos);
-      if (verts.length) model.parts[p] = { nodes: partNodes(p, verts) };
-    }
     model.key = name;
     MODELS[name] = model;
   }));

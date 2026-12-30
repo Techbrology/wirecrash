@@ -152,8 +152,13 @@ worlds.
 
 - **Model list:** `MODEL_NAMES` and `MODEL_INFO` in `src/models.js`. A model has
   `big: true` to keep it out of races and derbies.
-- **Model files:** `assets/cars/<name>.json` plus `<name>.bin`, with textures in
-  `assets/tex/`. The chunk format is described above `loadModels` in `models.js`.
+- **Model files:** the game loads `assets/cars/<name>-panels.json` plus `-panels.bin`,
+  with textures in `assets/tex/`. These are made from the plain `<name>.json/.bin` files
+  by `tools/fleet.mjs`, which re-cuts the panels along real panel lines and stores the
+  car's physics rig (`rig` in the JSON) from the plain files, so the physics stays the
+  same. Change a plain file, then run `node tools/fleet.mjs` (or `ONLY=<name> node
+  tools/fleet.mjs`); panel shapes per car are in `tools/profiles.mjs`. See
+  `tools/PANEL-CUTS.md`. The chunk format is described above `loadModels` in `models.js`.
 - **Parts that come off:** chunk parts named `hood`, `trunk`, `bumperF`, `bumperR`,
   `doorL` and `doorR` become bolted-on panels, set up in `addPart` in `src/car.js`.
 - **Asset tools** in `tools/`:
