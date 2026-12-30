@@ -863,10 +863,23 @@ function adaptRes(gap, cpu) {
   else if (res.gap < 1 / 52 && k < 1 && res.t > 3) { renderer.setResScale(k * 1.1); res.t = 0; }
 }
 
+// frame pacing: when frames come unevenly (a busy map, the GPU behind), step the game by a smoothed frame
+// time so motion stays even on screen. What that takes or gives is paid back over the next few frames,
+// so the game never drifts from the clock; a real hitch (much longer than usual) is stepped at once.
+const pace = { dt: 1 / 60, debt: 0 };
+function paced(raw) {
+  if (raw > pace.dt * 2.5 || raw < pace.dt * 0.3) { pace.debt = 0; return raw; }
+  pace.dt += (raw - pace.dt) * 0.12;
+  pace.debt += raw - pace.dt;
+  const pay = Math.max(-pace.dt * 0.5, Math.min(pace.dt * 0.5, pace.debt * 0.25));
+  pace.debt -= pay;
+  return pace.dt + pay;
+}
+
 function frame(now) {
   const t0 = performance.now();
   adaptRes((now - last) / 1000, res.lastCpu || 0);
-  const real = Math.min(MAX_FRAME, (now - last) / 1000);
+  const real = paced(Math.min(MAX_FRAME, (now - last) / 1000));
   last = now;
   pollPad(real);
   if (!S.paused && S.started) {
