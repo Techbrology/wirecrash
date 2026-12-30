@@ -136,8 +136,12 @@ for(const [part] of profiles){
     for(let i=0;i<c.idx.length;i+=3){
       const tri=c.idx.slice(i,i+3).map(j=>vertex(c,j));
       // Keep the mirror out of the recessed body liner.
-      const backing=axis===0 ? cut(tri,([x])=>width*1.05-Math.abs(x))[0] : tri;
-      emit('body',cavity,backing.map(v=>inset(v,.055)));
+      // a bumper's backing stops short of the wheel arches (the bumper wraps round that far)
+      const arch=(z)=>{const w=wheels.filter(w=>Math.sign(w.z)===Math.sign(z));return w.length?Math.max(...w.map(w=>Math.abs(w.z)+w.r)):0;};
+      const backing=axis===0 ? cut(tri,([x])=>width*1.05-Math.abs(x))[0] : axis===2 ? cut(tri,(v)=>Math.abs(v[2])-arch(v[2])-.17)[0] : tri;
+      // set well back behind bumpers and lids, so a dented panel doesn't poke through it
+      const deep=axis===0?.055:axis===2?.15:.13, narrow=axis===0?1:.88; // (and drawn in, so its sides stay inside the body)
+      emit('body',cavity,backing.map(v=>inset(v,deep).map((x,k)=>k===0?x*narrow:x)));
       if(axis===0) emit(part,trim,tri.map(v=>inset(v,.022).map((x,k)=>k>=3&&k<6?-x:x)).reverse());
       tri.forEach((a,j)=>{
         const b=tri[(j+1)%3], key=[point(a),point(b)].sort().join('|');
