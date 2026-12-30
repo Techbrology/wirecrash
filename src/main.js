@@ -944,6 +944,8 @@ autoResEl.addEventListener('click', () => {
   autoResEl.blur();
 });
 updateAutoResUI();
+// every past version, playable (opens in a new tab so this game keeps running)
+$('versionsbtn').addEventListener('click', (e) => { window.open('versions.html', '_blank', 'noopener'); e.currentTarget.blur(); });
 
 // truss detail (persists; rebuilds the scenario)
 function setDetail(d) {

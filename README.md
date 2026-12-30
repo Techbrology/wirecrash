@@ -160,6 +160,10 @@ src/audio.js      procedural engine + crash sounds (WebAudio)
 src/main.js       input, camera, HUD, game loop
 ```
 
+## Older versions
+
+[versions.html](https://techbrology.com/wirecrash/versions.html) lists every update, newest first, with a PLAY button for each (served straight from GitHub by raw.githack.com). It's also under SETTINGS → OLDER VERSIONS in the game.
+
 ## Credits
 
 - Realistic cars and service vehicles by **Comrade1280**, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted for the game (split into vehicles, wheels separated, rigged to the soft-body truss):
