@@ -515,7 +515,7 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
 }
 
 // ---------------- traffic ----------------
-const TURN_V = { right: 5.5, left: 7.5 };
+const TURN_V = { right: 4.6, left: 6.5 };
 const A_BRAKE = 3.6;      // comfortable braking (m/s^2)
 const A_STOP = 5.5;       // the most it will use for a light
 
@@ -526,11 +526,11 @@ const A_STOP = 5.5;       // the most it will use for a light
 //  away an oncoming car has to be before it turns left across it; patience: seconds stuck behind
 //  something before it goes round; honk: how likely it leans on the horn
 export const PERSONALITIES = {
-  calm:       { w: 0.32, vmax: [0.88, 1.0], gap: 1.6, acc: 1.9, react: [0.6, 1.1], yellow: 'stop', halt: 1.0, roll: false, turn: 1.0, leftGap: 40, patience: 8, honk: 0.05 },
-  normal:     { w: 0.40, vmax: [0.98, 1.1], gap: 1.2, acc: 2.5, react: [0.4, 0.8], yellow: 'judge', halt: 0.8, roll: false, turn: 1.05, leftGap: 36, patience: 6, honk: 0.3 },
-  aggressive: { w: 0.08, vmax: [1.05, 1.15], gap: 1.0, acc: 2.9, react: [0.25, 0.5], yellow: 'judge', halt: 0.4, roll: false, turn: 1.08, leftGap: 32, patience: 4, honk: 0.7 },
-  timid:      { w: 0.12, vmax: [0.72, 0.85], gap: 2.3, acc: 1.4, react: [0.8, 1.4], yellow: 'stop', halt: 1.8, roll: false, turn: 0.85, leftGap: 52, patience: 12, honk: 0 },
-  distracted: { w: 0.08, vmax: [0.95, 1.1], gap: 1.0, acc: 2.2, react: [1.6, 3.2], yellow: 'judge', halt: 0.6, roll: false, turn: 1.0, leftGap: 34, patience: 7, honk: 0.1 },
+  calm:       { w: 0.32, vmax: [0.88, 1.0], gap: 1.6, acc: 1.9, react: [0.6, 1.1], yellow: 'stop', halt: 1.8, roll: false, turn: 1.0, leftGap: 44, patience: 8, honk: 0.05 },
+  normal:     { w: 0.40, vmax: [0.98, 1.1], gap: 1.2, acc: 2.5, react: [0.4, 0.8], yellow: 'judge', halt: 1.4, roll: false, turn: 1.0, leftGap: 40, patience: 6, honk: 0.3 },
+  aggressive: { w: 0.08, vmax: [1.05, 1.15], gap: 1.0, acc: 2.9, react: [0.25, 0.5], yellow: 'judge', halt: 1.0, roll: false, turn: 1.05, leftGap: 36, patience: 4, honk: 0.7 },
+  timid:      { w: 0.12, vmax: [0.72, 0.85], gap: 2.3, acc: 1.4, react: [0.8, 1.4], yellow: 'stop', halt: 2.6, roll: false, turn: 0.85, leftGap: 55, patience: 12, honk: 0 },
+  distracted: { w: 0.08, vmax: [0.95, 1.1], gap: 1.0, acc: 2.2, react: [1.6, 3.2], yellow: 'judge', halt: 1.2, roll: false, turn: 1.0, leftGap: 38, patience: 7, honk: 0.1 },
 };
 export function pickPersonality(rnd = Math.random) {
   let r = rnd();
@@ -627,17 +627,22 @@ export class TrafficDriver {
   }
 
   // the straight run from s0 to the stop line, then the turn through the intersection
-  addStraight(A, d, s0, lane) {
-    const off = CITY.LANES[lane], C = [A.x, A.z];
+  addStraight(A, d, s0, lane, from = lane) {
+    const off = CITY.LANES[lane], offA = CITY.LANES[from], C = [A.x, A.z];
     const s1 = S - STOP;
-    for (let s = s0; s < s1; s += 3) { const p = at(C, d, s, off); this.push(p[0], p[1], this.vmax); }
+    // changing lanes: drift across over ~25 m, starting a little after the corner
+    const lc0 = s0 + 6, lc1 = Math.min(s1 - 8, s0 + 31);
+    const offAt = (s) => { if (from === lane || s >= lc1) return off; if (s <= lc0) return offA; const t = (s - lc0) / (lc1 - lc0); return offA + (off - offA) * t * t * (3 - 2 * t); };
+    for (let s = s0; s < s1; s += 3) { const p = at(C, d, s, offAt(s)); this.push(p[0], p[1], this.vmax); }
     const p = at(C, d, s1, off);
     const R = this.route, B = R[1];
     this.push(p[0], p[1], this.vmax, { inter: B, d, turn: this.turnAt(1) });
     // the turn
     const turn = this.turnAt(1), d2 = this.dirOf(B, R[2]);
     const nextTurn = this.turnAt(2), lane2 = this.laneFor(nextTurn);
-    const off2 = CITY.LANES[lane2];
+    // a turn ends in the nearest lane (right into the outside one, left into the inside one), straight stays in lane
+    const laneT = turn === 'right' ? 1 : turn === 'left' ? 0 : lane;
+    const off2 = CITY.LANES[laneT];
     const Bc = [B.x, B.z];
     const eOut = turn === 'left' ? HW + 1.5 : STOP;
     const P0 = at(Bc, d, -STOP, off), P2 = at(Bc, d2, eOut, off2);
@@ -653,7 +658,7 @@ export class TrafficDriver {
     // move on: the next street starts where the turn ended
     R.shift();
     this.chooseNext();
-    this.nextStart = { A: B, d: d2, s: eOut + 3, lane: lane2 };
+    this.nextStart = { A: B, d: d2, s: eOut + 3, lane: lane2, from: laneT };
     this.lane = lane2;
   }
 
@@ -662,7 +667,7 @@ export class TrafficDriver {
     const P = this.pts;
     while (P.length && P[P.length - 1].s - P[this.idx].s < 70) {
       const n = this.nextStart;
-      this.addStraight(n.A, n.d, n.s, n.lane);
+      this.addStraight(n.A, n.d, n.s, n.lane, n.from);
     }
     if (this.idx > 60) { P.splice(0, this.idx - 2); this.idx = 2; }
   }
@@ -694,7 +699,7 @@ export class TrafficDriver {
   }
 
   // anyone in the intersection box, or coming at it fast (except from behind us)
-  boxBusy(I, d, onlyOncoming) {
+  boxBusy(I, d, onlyOncoming, careful = false) {
     const me = this.me;
     for (const o of this.others()) {
       if (o === me) continue;
@@ -702,13 +707,13 @@ export class TrafficDriver {
       if (Math.abs(rx) > 60 || Math.abs(rz) > 60) continue;
       const dist = Math.hypot(rx, rz);
       if (Math.abs(rx) < HW + 1 && Math.abs(rz) < HW + 1) { if (o.speedAbs > 0.5 || dist < HW) return true; continue; }
-      if (dist > (onlyOncoming ? this.p.leftGap : 38)) continue;
+      if (dist > (onlyOncoming ? this.p.leftGap : careful ? 70 : 38)) continue;
       const vin = -(o.vel.x * rx + o.vel.z * rz) / dist;
-      if (vin < 2.5) continue;
+      if (vin < (careful ? 1.5 : 2.5)) continue;
       const along = rx * d[0] + rz * d[1];
       if (onlyOncoming) { if (along > 0 && Math.abs(rx * d[1] - rz * d[0]) < HW + 1) return true; continue; }
       if (along < -HW) continue; // behind us, same approach
-      if (dist / vin < 4.5) return true;
+      if (dist / vin < (careful ? 6.5 : 4.5)) return true;
     }
     return false;
   }
@@ -744,6 +749,25 @@ export class TrafficDriver {
       const want = gap0 + this.p.gap * ov;
       const fv = Math.max(0, Math.min(ov + (fa - want) * 0.6, Math.sqrt(ov * ov + 2 * A_STOP * Math.max(0, fa - gap0))));
       if (fv < target) { target = fv; blocked = fa < gap0 + 2.8 + this.p.gap * 2; ahead = o; }
+    }
+    // anyone else on a collision course (crossing, cutting in, coming out of a turn): ease off for them.
+    // Ties go to whoever comes from the right; for anyone on our left we only brake when it's imminent.
+    const vi = Math.max(v, 4), mvx = c.f.x * vi, mvz = c.f.z * vi;
+    for (const o of this.others()) {
+      if (o === c) continue;
+      const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z;
+      if (Math.abs(rx) > 30 || Math.abs(rz) > 30) continue;
+      const fa = rx * c.f.x + rz * c.f.z, lat = rx * c.r.x + rz * c.r.z;
+      if (fa < 1) continue;                                  // beside or behind: theirs to avoid
+      if (Math.abs(lat) <= 2.1) continue;                    // the car in front: handled above
+      const wx = o.vel.x - mvx, wz = o.vel.z - mvz, w2 = wx * wx + wz * wz;
+      if (w2 < 0.5) continue;
+      const tc = Math.max(0, Math.min(3, -(rx * wx + rz * wz) / w2));
+      const dx = rx + wx * tc, dz = rz + wz * tc;
+      if (dx * dx + dz * dz > 2.6 * 2.6) continue;
+      if (lat < 0 && tc > 1.2) continue;                     // on our left and not imminent: they yield
+      const cap = Math.max(0, (tc - 0.9) * 3.5);
+      if (cap < target) { target = cap; ahead = o; }
     }
     return { target, stopNear, blocked, ahead };
   }
@@ -856,7 +880,7 @@ export class TrafficDriver {
     const v = Math.max(0, c.speed);
 
     // steering: a point ahead on the route
-    const look = 4.5 + v * 0.45;
+    const look = (p0.v < this.vmax - 0.1 ? 3 : 4.5) + v * 0.45;
     let k = this.idx;
     while (k < P.length - 1 && P[k].s - sNow < look) k++;
     const tg = P[k];
@@ -901,9 +925,16 @@ export class TrafficDriver {
     // a stop sign (or a dead signal): stop at the line, then go when it's clear
     const stopSign = (I.kind === 'tee' && axis !== I.ringAxis) || (I.kind === 'signal' && I.out);
     if (stopSign) {
-      if (this.halted !== st) { if (dist < 1.5 && v < (p.roll ? 2.5 : 1)) { this.halted = st; this.haltT = 0; } return true; }
+      if (this.halted !== st) {
+        if (dist < 1.5 && v < 0.4) { this.halted = st; this.haltT = 0; (I.stopQ ||= []).push({ drv: this, st }); }
+        return true;
+      }
       this.haltT += this.dt || 1 / 60;
-      if (this.haltT > p.halt && !this.boxBusy(I, st.d, false)) return go();
+      // whoever stopped first goes first (entries still waiting there; anyone gone or wrecked drops out)
+      const Q = (I.stopQ ||= []);
+      while (Q.length && (Q[0].drv.halted !== Q[0].st || Q[0].drv.commit === Q[0].st || Q[0].drv.wrecked)) Q.shift();
+      const first = !Q.length || Q[0].drv === this;
+      if (this.haltT > p.halt && first && !this.boxBusy(I, st.d, false, true)) { const i = Q.findIndex((e) => e.drv === this); if (i >= 0) Q.splice(i, 1); this.commit = st; return false; }
       return true;
     }
     if (I.kind === 'signal') {
