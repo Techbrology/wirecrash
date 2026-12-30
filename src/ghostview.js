@@ -126,7 +126,7 @@ export class GhostView {
       if (!lods) continue;
       const g = d.g;
       // only what the camera can see, in less detail further away
-      S.center.set(g.pos.x, 0.8, g.pos.z);
+      S.center.set(g.pos.x, (g.pos.y || 0) + 0.8, g.pos.z);
       if (!F.intersectsSphere(S)) continue;
       const dist = Math.hypot(g.pos.x - cam.x, g.pos.z - cam.z);
       let k = 0;
@@ -134,11 +134,11 @@ export class GhostView {
       const M = lods[k];
       if (M.n >= M.cap) continue;
       const s = Math.sin(g.yaw), c = Math.cos(g.yaw), e = M.matrix.array, o = M.n * 16;
-      // rotation about y by yaw, then the ghost's position (on the road, y = 0)
+      // rotation about y by yaw, then the ghost's position (on the road, or up on the freeway)
       e[o] = c; e[o + 1] = 0; e[o + 2] = -s; e[o + 3] = 0;
       e[o + 4] = 0; e[o + 5] = 1; e[o + 6] = 0; e[o + 7] = 0;
       e[o + 8] = s; e[o + 9] = 0; e[o + 10] = c; e[o + 11] = 0;
-      e[o + 12] = g.pos.x; e[o + 13] = 0; e[o + 14] = g.pos.z; e[o + 15] = 1;
+      e[o + 12] = g.pos.x; e[o + 13] = g.pos.y || 0; e[o + 14] = g.pos.z; e[o + 15] = 1;
       if (d._col !== d.color) { d._colObj = new THREE.Color(d.color); d._col = d.color; }
       M.color.array[M.n * 3] = d._colObj.r; M.color.array[M.n * 3 + 1] = d._colObj.g; M.color.array[M.n * 3 + 2] = d._colObj.b;
       M.n++;

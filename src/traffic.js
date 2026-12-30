@@ -22,11 +22,12 @@ const TOW_FAR = 110;
 function foot(c, model) {
   const fx = c.f ? c.f.x : Math.sin(c.yaw), fz = c.f ? c.f.z : Math.cos(c.yaw);
   const l = Math.hypot(fx, fz) || 1;
-  return { x: c.pos.x, z: c.pos.z, fx: fx / l, fz: fz / l, hl: ((model && model.halfLen) || 2.4) + 0.35, hw: ((model && model.halfWid) || 1) + 0.25 };
+  return { x: c.pos.x, y: c.pos.y || 0, z: c.pos.z, fx: fx / l, fz: fz / l, hl: ((model && model.halfLen) || 2.4) + 0.35, hw: ((model && model.halfWid) || 1) + 0.25 };
 }
 // two footprints overlap unless some axis separates them
 function overlap(A, B) {
   const dx = B.x - A.x, dz = B.z - A.z;
+  if (Math.abs(B.y - A.y) > 3.5) return false; // one on the freeway, one under it
   if (dx * dx + dz * dz > (A.hl + A.hw + B.hl + B.hw) ** 2) return false;
   for (const P of [A, B]) for (const [ax, az] of [[P.fx, P.fz], [-P.fz, P.fx]]) {
     const r = (Q) => Q.hl * Math.abs(Q.fx * ax + Q.fz * az) + Q.hw * Math.abs(-Q.fz * ax + Q.fx * az);
@@ -42,7 +43,7 @@ export class TrafficManager {
     this.city = city;
     this.ghosts = ghosts;
     this.maxLive = maxLive;
-    this.makeCarAt = makeCar;   // (x, z, yaw, speed, model, color) -> Car
+    this.makeCarAt = makeCar;   // (x, z, yaw, speed, model, color, y) -> Car
     this.spawnSpot = spawnSpot; // (awayFrom[], minDist) -> lane spot
     this.drivers = [];
     this.agents = [];           // what drivers see: every traffic car (real or ghost) and every player
@@ -120,7 +121,7 @@ export class TrafficManager {
       const c = this.centre(d.model), s = Math.sin(g.yaw), co = Math.cos(g.yaw);
       // build origin such that the car's centre lands on the ghost's
       const ox = g.pos.x - (c.x * co + c.z * s), oz = g.pos.z - (-c.x * s + c.z * co);
-      d.car = this.makeCarAt(ox, oz, g.yaw, g.speed, d.model, d.color);
+      d.car = this.makeCarAt(ox, oz, g.yaw, g.speed, d.model, d.color, g.pos.y || 0);
       d.integ = null;
     }
     d.live = true;
@@ -212,7 +213,7 @@ export class TrafficManager {
 
   // a fresh ghost somewhere nobody's looking
   respawn(d, humans) {
-    const sp = this.spawnSpot(humans.map((h) => h.pos), TOW_FAR);
+    const sp = (d.spawnFn || this.spawnSpot)(humans.map((h) => h.pos), TOW_FAR);
     if (!sp) return;
     if (d.car) { if (d.live) { d.car.destroy(); this.removed.push(d.car); } d.car = null; }
     d.shape = null; d.towT = 0; d.live = false;

@@ -1,6 +1,6 @@
 // The city: a grid of streets with sidewalks, buildings, a park, a parking lot, a gas station and a
 // construction site; breakable street furniture (props.js); signals; and traffic that follows the lanes.
-import { Convex, boxConvex, wedgeConvex, prismConvex, GRAVITY } from './physics.js';
+import { Convex, boxConvex, wedgeConvex, prismConvex, roadPieceConvex, GRAVITY } from './physics.js';
 import { Props } from './props.js';
 
 export const CITY = {
@@ -116,7 +116,13 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
     });
   }
   city.inter = (i, j) => city.inters.get(key(i, j));
-  city.neighbors = (I) => [[1, 0], [-1, 0], [0, 1], [0, -1]].filter((d) => city.inters.has(key(I.i + d[0], I.j + d[1])));
+  city.links = new Set();
+  const inGrid = (i, j) => Math.abs(i) <= N && Math.abs(j) <= N;
+  city.neighbors = (I) => [[1, 0], [-1, 0], [0, 1], [0, -1]].filter((d) => {
+    const i = I.i + d[0], j = I.j + d[1];
+    if (!city.inters.has(key(i, j))) return false;
+    return (inGrid(I.i, I.j) && inGrid(i, j)) || city.links.has(key(I.i, I.j) + '|' + key(i, j));
+  });
 
   // ---------- road markings ----------
   const YEL = '#e2b52a', WHT = '#e9e9e4';
@@ -328,95 +334,232 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
   }
 
   // ---------- the edge: outer sidewalk and a row of tall buildings ----------
-  const GAP = HW + SW; // the middle street runs on north through the edge, out to the highway
+  // (the middle street on every side runs on out through an opening, to the roads and the freeway beyond)
+  const GAP = HW + SW;
   for (const s of [-1, 1]) {
-    if (s > 0) {
-      add(curbSlab(chamferRect(-EDGE, L + HW, -HW, EDGE, [0, 0, 0, 0])));
-      add(curbSlab(chamferRect(HW, L + HW, EDGE, EDGE, [0, 0, 0, 0])));
-    } else add(curbSlab(chamferRect(-EDGE, -EDGE, EDGE, -L - HW, [0, 0, 0, 0])));
-    add(curbSlab(chamferRect(s > 0 ? L + HW : -EDGE, -L - HW, s > 0 ? EDGE : -L - HW, L + HW, [0, 0, 0, 0])));
+    const z0 = s > 0 ? L + HW : -EDGE, z1 = s > 0 ? EDGE : -L - HW;
+    add(curbSlab(chamferRect(-EDGE, z0, -HW, z1, [0, 0, 0, 0]))); add(curbSlab(chamferRect(HW, z0, EDGE, z1, [0, 0, 0, 0])));
+    add(curbSlab(chamferRect(z0, -L - HW, z1, -HW, [0, 0, 0, 0]))); add(curbSlab(chamferRect(z0, HW, z1, L + HW, [0, 0, 0, 0])));
+    const e0 = s > 0 ? EDGE : -EDGE - 14, e1 = s > 0 ? EDGE + 14 : -EDGE;
     for (let a = -EDGE; a < EDGE - 1; ) {
       const w = 14 + rnd() * 16, b = Math.min(EDGE, a + w), h = 14 + rnd() * 30, st = rnd() < 0.5 ? 'brick' : 'tower';
       const col = pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown);
-      if (s > 0 && a < GAP && b > -GAP) { // split around the opening
-        if (-GAP - a > 3) building(a, EDGE, -GAP, EDGE + 14, h, st, col);
-        if (b - GAP > 3) building(GAP, EDGE, b, EDGE + 14, h, st, col);
-      } else building(a, s > 0 ? EDGE : -EDGE - 14, b, s > 0 ? EDGE + 14 : -EDGE, h, st, col);
-      building(s > 0 ? EDGE : -EDGE - 14, a, s > 0 ? EDGE + 14 : -EDGE, b, h * (0.8 + rnd() * 0.4), st, pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown));
+      const h2 = h * (0.8 + rnd() * 0.4), col2 = pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown);
+      // split around the opening
+      const row = (fn) => { if (a < GAP && b > -GAP) { if (-GAP - a > 3) fn(a, -GAP); if (b - GAP > 3) fn(GAP, b); } else fn(a, b); };
+      row((p, q) => building(p, e0, q, e1, h, st, col));
+      row((p, q) => building(e0, p, e1, q, h2, st, col2));
       a = b + 0.6;
     }
   }
   // the outer sidewalk's street furniture: lamps facing the ring road
   for (const [n, t] of [[[0, 1], [1, 0]], [[0, -1], [-1, 0]], [[1, 0], [0, -1]], [[-1, 0], [0, 1]]]) {
     const C = [n[0] * (L + HW), n[1] * (L + HW)];
-    sides.push({ block: { type: 'outer' }, C, n: [-n[0], -n[1]], t, half: L - 10, gaps: n[1] > 0 ? [[-GAP - 1, GAP + 1]] : [], outer: true });
+    sides.push({ block: { type: 'outer' }, C, n: [-n[0], -n[1]], t, half: L - 10, gaps: [[-GAP - 1, GAP + 1]], outer: true });
   }
 
-  buildHighway();
-  // ---------- past the north edge: an elevated highway with an on-ramp ----------
-  // (its own random numbers, so the city itself comes out exactly as before)
-  function buildHighway() {
+  buildOutskirts();
+  // ---------- the outskirts: two ring roads and an elevated freeway around the whole city ----------
+  // (its own random numbers, so the city inside comes out exactly as before)
+  //  v = distance out from the centre on each side:
+  //  161-175 edge buildings | 175-218 greenbelt | 218-232 first ring road (grid line 3) | 232-236 sidewalk
+  //  236-289 the freeway on pillars, ramps either side | 289-293 sidewalk | 293-307 outer ring road (grid line 4)
+  //  307-311 sidewalk | 311-327 buildings
+  // The middle street of every side runs out through the edge, across the first ring (signals), under the
+  // freeway (a diamond interchange: an off- and an on-ramp each way) and ends at the outer ring.
+  function buildOutskirts() {
     const r2 = mulberry(seed + 101), pick2 = (a) => a[Math.floor(r2() * a.length)];
-    const H = 8, ZC = 230, HWD = 8;            // deck height, centre line, half width (4 lanes)
-    const X1 = 260, RAMP = 90;                 // deck runs -X1..X1, ramps down at both ends
-    const Z0 = ZC - HWD, Z1 = ZC + HWD;
-    const deck = (x0, x1, z0, z1) => add(boxConvex((x0 + x1) / 2, H - 0.3, (z0 + z1) / 2, (x1 - x0) / 2, 0.3, (z1 - z0) / 2, 0, false), 'concrete');
-    const rail = (x0, x1, z0, z1) => add(boxConvex((x0 + x1) / 2, H + 0.5, (z0 + z1) / 2, (x1 - x0) / 2, 0.5, (z1 - z0) / 2, 0, false), 'concrete');
-    const top = (x0, z0, x1, z1, color, y = 0.006) => rect(x0, z0, x1, z1, color, H + y);
-    // where two pieces meet (deck and ramp), the hidden joining faces must never push: a wheel rolling over
-    // the joint would catch on them (same as the seams between race track pieces)
-    const seam = (cv, sx) => { for (const p of cv.planes) if (Math.abs(p.x) > 0.9 && (!sx || Math.sign(p.x) === sx)) p.seam = true; return cv; };
-    // the deck, on a row of pillars down its middle
-    seam(deck(-X1, X1, Z0, Z1));
-    for (let x = -X1 + 16; x < X1 - 8; x += 32) add(prismConvex(x, ZC, 1.1, H - 0.6, 10), 'concrete');
-    top(-X1, Z0 + 0.4, X1, Z1 - 0.4, '#3b3e44');
-    for (const z of [ZC - 0.27, ZC + 0.09]) top(-X1, z, X1, z + 0.18, YEL, 0.012);
-    for (const z of [Z0 + 0.8, Z1 - 0.95]) top(-X1, z, X1, z + 0.15, WHT, 0.012);
-    for (let x = -X1 + 4; x < X1 - 4; x += 12) for (const z of [ZC - 4.07, ZC + 3.93]) top(x, z, x + 4, z + 0.14, WHT, 0.012);
-    // ramps down to the ground at both ends
-    seam(add(wedgeConvex(X1 + RAMP, ZC, 2 * HWD, RAMP, H, -Math.PI / 2), 'concrete'));
-    seam(add(wedgeConvex(-X1 - RAMP, ZC, 2 * HWD, RAMP, H, Math.PI / 2), 'concrete'));
-    // the on-ramp: right where the middle street comes out, turn right and climb east beside the deck,
-    // then a merge lane joins it
-    const OZ0 = Z0 - 8, OX0 = 14, OL = 80, MX1 = OX0 + OL + 44;
-    seam(add(wedgeConvex(OX0, (OZ0 + Z0) / 2, 8, OL, H, Math.PI / 2), 'concrete'));
-    seam(deck(OX0 + OL, MX1, OZ0, Z0), -1); // (its far end is a real end, behind a railing)
-    for (const x of [OX0 + OL + 10, MX1 - 10]) add(prismConvex(x, (OZ0 + Z0) / 2, 0.9, H - 0.6, 10), 'concrete');
-    top(OX0 + OL, OZ0 + 0.4, MX1, Z0 + 0.4, '#3b3e44');
-    for (let x = OX0 + OL + 2; x < MX1 - 4; x += 6) top(x, Z0 - 0.1, x + 3, Z0 + 0.05, WHT, 0.012);
-    // railings: the deck's edges (open where the merge lane joins), the merge lane's outside and end
-    rail(-X1, X1, Z1 - 0.4, Z1);
-    rail(-X1, OX0 + OL, Z0, Z0 + 0.4); rail(MX1, X1, Z0, Z0 + 0.4);
-    // the merge lane tapers: its outside railing angles in over the last 30 m and steers you onto the deck
-    const TX = MX1 - 30;
-    rail(OX0 + OL, TX, OZ0, OZ0 + 0.4);
-    {
-      const ax = MX1 - TX, az = Z0 - OZ0 - 0.4, len = Math.hypot(ax, az), yaw = -Math.atan2(az, ax);
-      add(boxConvex((TX + MX1) / 2, H + 0.5, OZ0 + 0.2 + az / 2, len / 2, 0.5, 0.2, yaw, false), 'concrete');
-    }
-    city.lifts.push({ x0: -X1, x1: X1, z0: Z0, z1: Z1, y: H }, { x0: OX0 + OL, x1: MX1, z0: OZ0, z1: Z0, y: H });
+    const R3 = 3 * S, R4 = 4 * S;                         // the two new ring roads
+    const Q = 262.5, DH = 8, DW = 8, RC = 70, QS = Q - RC; // freeway: centre line, height, half width, corner radius
+    const AUX0 = 106, AUX1 = 156, FOOT = 16, TAPER = 128;  // ramps: foot, top, end of the merge lane
+    const SIDES = [{ n: [0, 1], t: [1, 0] }, { n: [1, 0], t: [0, -1] }, { n: [0, -1], t: [-1, 0] }, { n: [-1, 0], t: [0, 1] }];
+    const Wp = (sd, u, v) => [sd.t[0] * u + sd.n[0] * v, sd.t[1] * u + sd.n[1] * v];
+    const Wd = (sd, u, v) => [sd.t[0] * u + sd.n[0] * v, sd.t[1] * u + sd.n[1] * v];
+    const quad = (sd, u0, v0, u1, v1) => [Wp(sd, u0, v0), Wp(sd, u1, v0), Wp(sd, u1, v1), Wp(sd, u0, v1)];
+    const markUV = (sd, u0, v0, u1, v1, color, y = 0.006) => mark(quad(sd, u0, v0, u1, v1), color, y);
+    const slabUV = (sd, u0, v0, u1, v1, cham = []) => {
+      const a = Wp(sd, u0, v0), b = Wp(sd, u1, v1), x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), z0 = Math.min(a[1], b[1]), z1 = Math.max(a[1], b[1]);
+      const cw = cham.map(([u, v]) => Wp(sd, u, v));
+      const c = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map((p) => (cw.some((q) => Math.abs(q[0] - p[0]) < 0.01 && Math.abs(q[1] - p[1]) < 0.01) ? CH : 0));
+      add(curbSlab(chamferRect(x0, z0, x1, z1, c)));
+    };
+    // a box along direction (dx, dz) (unit), centred at (x, z)
+    const boxAt = (x, z, dx, dz, hl, hw, yc, hy, kind) => add(boxConvex(x, yc, z, hw, hy, hl, Math.atan2(dx, dz), false), kind);
+    const deckPiece = (x, z, dx, dz, hl, hw) => { const cv = boxAt(x, z, dx, dz, hl, hw, DH - 0.3, 0.3, 'concrete'); for (const p of cv.planes) if (Math.abs(p.y) < 0.1) p.seam = true; return cv; };
+    // railings are laid end to end: their end faces never push (a car sliding along one would catch on the next)
+    const rail = (x, z, dx, dz, hl) => { const cv = boxAt(x, z, dx, dz, hl, 0.2, DH + 0.5, 0.5, 'concrete'); for (const p of cv.planes) if (Math.abs(p.x * dx + p.z * dz) > 0.9) p.seam = true; return cv; };
+    const railUV = (sd, u0, u1, v) => { const c = Wp(sd, (u0 + u1) / 2, v); rail(c[0], c[1], sd.t[0], sd.t[1], Math.abs(u1 - u0) / 2); };
+    const railLine = (sd, u0, v0, u1, v1) => { const a = Wp(sd, u0, v0), b = Wp(sd, u1, v1), l = Math.hypot(b[0] - a[0], b[1] - a[1]); rail((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (b[0] - a[0]) / l, (b[1] - a[1]) / l, l / 2 + 0.1); };
+    const pillar = (sd, u, v, r = 1.1) => { const p = Wp(sd, u, v); add(prismConvex(p[0], p[1], r, DH - 0.6, 10), 'concrete'); };
+    const lamp = (sd, u, v, toward, y = CURB) => { const p = Wp(sd, u, v), a = Wd(sd, 0, toward); props.add('streetlight', p[0], y, p[1], a); };
+    const GRASS = '#4f8a3c', TAR = '#3b3e44';
 
-    // the street out through the gap, and a street under the highway
-    for (const x of [-0.27, 0.09]) rect(x, L + HW + 6, x + 0.18, OZ0 - 6, YEL);
-    for (const z of [Z0 - 6, Z1 + 6]) rect(-X1 - RAMP, z, X1 + RAMP, z + 0.15, WHT);
-    for (let x = -X1 - RAMP + 4; x < X1 + RAMP - 4; x += 12) for (const z of [ZC - 3.5, ZC + 3.4]) rect(x, z, x + 4, z + 0.12, WHT);
-    // lamps along the deck
-    for (let x = -X1 + 30; x < X1 - 20; x += 40) {
-      props.add('streetlight', x, H, Z1 - 0.9, [0, 1]);
-      // (south side: not where the merge lane joins, nor past the deck's end)
-      const xs = x + 20;
-      if (xs < X1 - 20 && (xs < OX0 + OL - 2 || xs > MX1 + 2)) props.add('streetlight', xs, H, Z0 + 0.9, [0, -1]);
+    // ---- the street grid grows two rings and four connector streets ----
+    const added = [];
+    for (const R of [3, 4]) for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) {
+      if (Math.max(Math.abs(i), Math.abs(j)) !== R) continue;
+      const corner = Math.abs(i) === R && Math.abs(j) === R, mid = i === 0 || j === 0;
+      const I = { i, j, x: i * S, z: j * S, kind: corner ? 'corner' : mid ? (R === 3 ? 'signal' : 'tee') : 'pass',
+        ringAxis: Math.abs(i) === R ? 1 : 0, offset: r2() * 29, signals: [], out: false, outer: true };
+      city.inters.set(key(i, j), I); added.push(I);
+    }
+    const link = (A, B) => { city.links.add(key(A.i, A.j) + '|' + key(B.i, B.j)); city.links.add(key(B.i, B.j) + '|' + key(A.i, A.j)); };
+    const links = [];
+    for (const A of added) for (const d of [[1, 0], [0, 1]]) {
+      const B = city.inter(A.i + d[0], A.j + d[1]);
+      const ring = (I) => Math.max(Math.abs(I.i), Math.abs(I.j));
+      if (B && B.outer && ring(A) === ring(B)) { link(A, B); links.push([A, B]); }
+    }
+    for (const [di, dj] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) for (let k = 2; k < 4; k++) {
+      const A = city.inter(di * k, dj * k), B = city.inter(di * (k + 1), dj * (k + 1));
+      link(A, B); links.push([A, B]);
+    }
+    // markings on the new streets (lines run straight through the 'pass' points, where nothing crosses)
+    for (const [A, B] of links) {
+      const d = [B.i - A.i, B.j - A.j], C = [A.x, A.z];
+      const a0 = A.kind === 'pass' ? 0 : STOP, a1 = B.kind === 'pass' ? S : S - STOP;
+      strip(C, d, a0, a1, -0.27, -0.09, YEL); strip(C, d, a0, a1, 0.09, 0.27, YEL);
+      for (let a = a0 + 1; a + 3 < a1; a += 9) { strip(C, d, a, a + 3, 3.43, 3.57, WHT); strip(C, d, a, a + 3, -3.57, -3.43, WHT); }
+      if (B.kind !== 'pass') strip(C, d, S - STOP, S - STOP + 0.45, 0.1, HW - 0.3, WHT);
+      if (A.kind !== 'pass') strip(C, d, STOP - 0.45, STOP, -HW + 0.3, -0.1, WHT);
+      // zebras where people cross: the signals and the tees (both ends of the new leg at the old edge too)
+      for (const [I, dd] of [[A, d], [B, [-d[0], -d[1]]]]) {
+        if (I.kind !== 'signal' && I.kind !== 'tee') continue;
+        for (let b = -HW + 0.8; b < HW - 0.5; b += 1.3) strip([I.x, I.z], dd, HW + 1, HW + 4.2, b, b + 0.65, WHT);
+      }
     }
 
-    // a row of buildings beyond, with a sidewalk in front
-    const BZ = Z1 + 26;
-    add(curbSlab(chamferRect(-X1, BZ - SW, X1, BZ, [0, 0, 0, 0])));
-    for (let a = -X1; a < X1 - 1; ) {
-      const w = 16 + r2() * 18, b = Math.min(X1, a + w), h = 12 + r2() * 34, st = r2() < 0.5 ? 'brick' : 'tower';
-      building(a, BZ, b, BZ + 16, h, st, pick2(st === 'brick' ? PALETTE.midrise : PALETTE.downtown));
-      a = b + 0.6 + r2() * 3;
+    // ---- ground: sidewalks, the greenbelt, grass under the freeway, buildings out beyond ----
+    for (const sd of SIDES) {
+      for (const s of [-1, 1]) {
+        slabUV(sd, s * HW, EDGE, s * GAP, EDGE + 14);                                       // through the opening
+        slabUV(sd, s > 0 ? HW : -R3 + HW, EDGE + 14, s > 0 ? EDGE + 14 : -HW, R3 - HW, s > 0 ? [[HW, R3 - HW]] : [[-HW, R3 - HW], [-R3 + HW, R3 - HW]]);
+        slabUV(sd, s > 0 ? HW : -R3 - HW - SW, R3 + HW, s > 0 ? R3 + HW : -HW, R3 + HW + SW, [[s * HW, R3 + HW]]);
+        // the connector's sidewalks under the freeway, open where the ramps meet it
+        for (const [v0, v1] of [[R3 + HW + SW, Q - DW - 8], [Q - DW, Q + DW], [Q + DW + 8, R4 - HW - SW]]) slabUV(sd, s * HW, v0, s * GAP, v1);
+        slabUV(sd, s > 0 ? HW : -R4 + HW, R4 - HW - SW, s > 0 ? R4 - HW - SW : -HW, R4 - HW, s > 0 ? [[HW, R4 - HW]] : [[-HW, R4 - HW], [-R4 + HW, R4 - HW]]);
+        // greenbelt
+        markUV(sd, s > 0 ? GAP + 2 : -R3 + HW + 2, EDGE + 18, s > 0 ? EDGE + 12 : -GAP - 2, R3 - HW - 4, GRASS, CURB + 0.003);
+        // grass round the freeway (not on the ramps' ground lanes)
+        for (const [v0, v1, u1] of [[R3 + HW + SW, Q - DW - 8, Q - DW - 8 - 0.0], [Q - DW - 8, Q - DW, 0], [Q - DW, Q + DW, 1], [Q + DW, Q + DW + 8, 0], [Q + DW + 8, R4 - HW - SW, 1]]) {
+          const ua = u1 === 0 ? AUX1 : GAP;
+          markUV(sd, s > 0 ? ua : -R3 - HW - SW, v0, s > 0 ? R3 + HW + SW : -ua, v1, GRASS, 0.004);
+        }
+      }
+      slabUV(sd, -R4 - HW - SW, R4 + HW, R4 + HW, R4 + HW + SW);                             // outer ring's far sidewalk
+      markUV(sd, R3 + HW + SW, R3 + HW + SW, R4 - HW - SW, R4 - HW - SW, GRASS, 0.004);       // the freeway's corner
+      // trees and benches down the greenbelt, lamps along the rings
+      for (let u = -R3 + 20; u < EDGE + 8; u += 12 + r2() * 4) {
+        if (Math.abs(u) < GAP + 4) continue;
+        const p = Wp(sd, u, EDGE + 26 + r2() * 10);
+        props.add('tree', p[0], CURB, p[1], [1, 0], { scale: 0.85 + r2() * 0.5 });
+      }
+      for (const u of [-120, -60, 60, 120]) { const p = Wp(sd, u, R3 - HW - 6); props.add('bench', p[0], CURB, p[1], Wd(sd, 0, 1)); }
+      for (let u = -R3 + 22; u < R3 - 20; u += 30) if (Math.abs(u) > GAP + 6) lamp(sd, u, R3 - HW - 0.9, 1);
+      for (let u = -R4 + 22; u < R4 - 20; u += 30) if (Math.abs(u) > GAP + 6) lamp(sd, u, R4 + HW + 0.9, -1);
+      // a row of buildings out beyond the outer ring
+      const B0 = R4 + HW + SW;
+      for (let a = -B0 - 16; a < B0 - 1; ) {
+        const w = 16 + r2() * 18, b = Math.min(B0, a + w), h = 12 + r2() * 34, st = r2() < 0.5 ? 'brick' : 'tower';
+        const p = Wp(sd, a, B0), q = Wp(sd, b, B0 + 16);
+        building(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1]), h, st, pick2(st === 'brick' ? PALETTE.midrise : PALETTE.downtown));
+        a = b + 0.6 + r2() * 3;
+      }
     }
-    city.bounds = X1 + RAMP + 10; // the ground reaches out to the highway's ends
+
+    // ---- the freeway: a rounded square, 4 lanes, 8 m up ----
+    const ARC = 12, dA = Math.PI / 2 / ARC;
+    const arcP = (sd, r, a) => Wp(sd, QS + r * Math.sin(a), QS + r * Math.cos(a));
+    const arcT = (sd, a) => Wd(sd, Math.cos(a), -Math.sin(a));
+    for (const sd of SIDES) {
+      // the straight, its pillars and railings
+      const c = Wp(sd, 0, Q);
+      deckPiece(c[0], c[1], sd.t[0], sd.t[1], QS + 0.5, DW);
+      for (let u = 16; u < QS - 6; u += 32) for (const s of [-1, 1]) pillar(sd, s * u, Q);
+      for (const v of [Q - DW + 0.2, Q + DW - 0.2]) { railUV(sd, -QS, -AUX1, v); railUV(sd, -AUX0, AUX0, v); railUV(sd, AUX1, QS, v); }
+      // the corner: short pieces round the arc
+      for (let k = 0; k < ARC; k++) {
+        const a = (k + 0.5) * dA, p = arcP(sd, RC, a), t = arcT(sd, a);
+        deckPiece(p[0], p[1], t[0], t[1], (RC + DW) * dA / 2 + 0.6, DW);
+        for (const r of [RC - DW + 0.2, RC + DW - 0.2]) { const q = arcP(sd, r, a); rail(q[0], q[1], t[0], t[1], r * dA / 2 + 0.25); }
+      }
+      for (const a of [Math.PI / 6, Math.PI / 3]) { const p = arcP(sd, RC, a); add(prismConvex(p[0], p[1], 1.1, DH - 0.6, 10), 'concrete'); }
+      // the road surface and its lines
+      markUV(sd, -QS, Q - DW + 0.4, QS, Q + DW - 0.4, TAR, DH + 0.006);
+      markUV(sd, -QS, Q - 0.27, QS, Q - 0.09, YEL, DH + 0.012); markUV(sd, -QS, Q + 0.09, QS, Q + 0.27, YEL, DH + 0.012);
+      for (const v of [Q - DW + 0.9, Q + DW - 1.05]) markUV(sd, -QS, v, QS, v + 0.15, WHT, DH + 0.012);
+      for (let u = -QS + 2; u < QS - 4; u += 12) for (const v of [Q - 3.82, Q + 3.68]) markUV(sd, u, v, u + 4, v + 0.14, WHT, DH + 0.012);
+      for (let k = 0; k < ARC; k++) {
+        const a0 = k * dA, a1 = (k + 1) * dA;
+        const band = (r0, r1, color, b0 = a0, b1 = a1) => mark([arcP(sd, r0, b0), arcP(sd, r1, b0), arcP(sd, r1, b1), arcP(sd, r0, b1)], color, color === TAR ? DH + 0.006 : DH + 0.012);
+        band(RC - DW + 0.4, RC + DW - 0.4, TAR);
+        band(RC - 0.27, RC - 0.09, YEL); band(RC + 0.09, RC + 0.27, YEL);
+        band(RC - DW + 0.9, RC - DW + 1.05, WHT); band(RC + DW - 1.05, RC + DW - 0.9, WHT);
+        band(RC - 3.82, RC - 3.68, WHT, a0, a0 + dA * 0.4); band(RC + 3.68, RC + 3.82, WHT, a0, a0 + dA * 0.4);
+      }
+      city.lifts.push((() => { const a = Wp(sd, -QS, Q - DW), b = Wp(sd, QS, Q + DW); return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]), y: DH }; })());
+      // lamps along both railings (not where the ramps join)
+      for (let u = -QS + 24; u < QS - 10; u += 48) for (const [v, dir, du] of [[Q + DW - 0.8, -1, 0], [Q - DW + 0.8, 1, 24]]) {
+        const uu = u + du;
+        if (uu > QS - 10 || (Math.abs(uu) > AUX0 - 6 && Math.abs(uu) < AUX1 + 6)) continue;
+        lamp(sd, uu, v, dir, DH);
+      }
+
+      // ---- the interchange: four ramps, all the same shape (a slope up from the connector street, then a
+      // merge lane alongside the deck that tapers into it). Which way traffic uses each decides on or off.
+      for (const s of [-1, 1]) for (const side of [-1, 1]) {
+        const vl = Q + side * (DW + 4), ve = Q + side * (DW + 8); // ramp lane centre, outside edge
+        // the climb eases in and out (gentle, steep, gentle) so you don't get thrown at the top or the bottom
+        const dir = Wd(sd, s, 0), SL = Array.from({ length: 14 }, (_, k) => Math.sin(((k + 0.5) / 14) * Math.PI) ** 2 + 0.08), tot = SL.reduce((a, b) => a + b), seg = (AUX0 - FOOT) / SL.length;
+        const prof = [[FOOT, 0]]; SL.forEach((g, k) => prof.push([FOOT + seg * (k + 1), prof[k][1] + (DH * g) / tot]));
+        const P3 = prof.map(([u, h]) => { const q = Wp(sd, s * u, vl); return [q[0], h, q[1]]; });
+        const unit = (a, b) => { const v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...v); return v.map((x) => x / l); };
+        const flat = [dir[0], 0, dir[1]];
+        for (let k = 0; k < SL.length; k++) {
+          const din = k ? unit(P3[k - 1], P3[k]) : flat, dout = k < SL.length - 1 ? unit(P3[k + 1], P3[k + 2]) : flat;
+          add(roadPieceConvex(P3[k], P3[k + 1], din, dout, 4, P3[k + 1][1] + 0.6, 'concrete'));
+        }
+        const mc = Wp(sd, s * (AUX0 + AUX1) / 2, vl);
+        deckPiece(mc[0], mc[1], dir[0], dir[1], (AUX1 - AUX0) / 2, 4);
+        for (const u of [AUX0 + 12, AUX1 - 12]) pillar(sd, s * u, vl, 0.9);
+        railUV(sd, s * AUX0, s * TAPER, ve - side * 0.2);
+        railLine(sd, s * TAPER, ve - side * 0.2, s * AUX1, Q + side * (DW - 0.2));
+        markUV(sd, s * AUX0, vl - 3.6, s * AUX1, vl + 3.6, TAR, DH + 0.006);
+        for (let u = AUX0 + 2; u < AUX1 - 3; u += 6) markUV(sd, s * u, Q + side * DW - 0.08, s * (u + 3), Q + side * DW + 0.08, WHT, DH + 0.012);
+        // painted lane edges on the ground between the ramp and the connector street
+        for (const e of [-1, 1]) markUV(sd, s * GAP, vl + e * 3.9, s * FOOT, vl + e * 3.75, WHT);
+      }
+    }
+
+    // ---- lanes for freeway traffic: the loop each way, two lanes each ----
+    const HL = [1.9, 5.6];
+    const cl = []; // centre line: points, tangents, signed curvature radius (0 on the straights)
+    for (const sd of SIDES) {
+      for (let u = -QS; u < QS; u += 3) cl.push({ p: Wp(sd, u, Q), t: [sd.t[0], sd.t[1]], arc: false });
+      for (let a = 0; a < Math.PI / 2 - 1e-6; a += 3 / RC) cl.push({ p: arcP(sd, RC, a), t: arcT(sd, a), arc: true });
+    }
+    const loops = [0, 1].map((dir) => HL.map((off) => {
+      const seq = dir === 0 ? cl : cl.slice().reverse();
+      return seq.map((c) => {
+        const t = dir === 0 ? c.t : [-c.t[0], -c.t[1]], r = [-t[1], t[0]];
+        // going round with +t, the right-hand lanes are on the outside of each corner
+        const rad = RC + (dir === 0 ? off : -off);
+        return { x: c.p[0] + r[0] * off, z: c.p[1] + r[1] * off, v: c.arc ? Math.sqrt(3 * rad) : 99, yaw: Math.atan2(t[0], t[1]) };
+      });
+    }));
+    city.hwy = { y: DH, loops };
+    city.hwySpot = (awayFrom, minDist) => {
+      const ds = city.traffic ? city.traffic.drivers : [];
+      for (let tries = 0; tries < 200; tries++) {
+        const dir = Math.random() < 0.5 ? 0 : 1, lane = Math.random() < 0.5 ? 0 : 1, Lp = loops[dir][lane];
+        const k = Math.floor(Math.random() * Lp.length), q = Lp[k];
+        if (awayFrom.some((p) => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < minDist * minDist)) continue;
+        if (ds.some((d) => d.hwy && (d.me.pos.x - q.x) ** 2 + (d.me.pos.z - q.z) ** 2 < 16 * 16)) continue;
+        return { hwy: true, dir, lane, k, x: q.x, z: q.z, yaw: q.yaw, y: DH };
+      }
+      return null;
+    };
+    city.bounds = R4 + HW + SW + 16 + 20;
   }
 
   // ---------- street furniture along every sidewalk ----------
@@ -557,6 +700,7 @@ export class TrafficDriver {
     this.car = car;
     this.live = !!car;
     this.city = city;
+    this.prio = (TrafficDriver.count = (TrafficDriver.count || 0) + 1); // breaks ties when two wait on each other
     this.rnd = o.rnd || Math.random;
     this.kind = o.kind || pickPersonality(this.rnd);
     const p = (this.p = PERSONALITIES[this.kind]);
@@ -702,7 +846,7 @@ export class TrafficDriver {
   boxBusy(I, d, onlyOncoming, careful = false) {
     const me = this.me;
     for (const o of this.others()) {
-      if (o === me) continue;
+      if (o === me || Math.abs(o.pos.y - me.pos.y) > 3.5) continue;
       const rx = o.pos.x - I.x, rz = o.pos.z - I.z;
       if (Math.abs(rx) > 60 || Math.abs(rz) > 60) continue;
       const dist = Math.hypot(rx, rz);
@@ -724,7 +868,7 @@ export class TrafficDriver {
     let target = this.vmax, stopNear = false, blocked = false, ahead = null;
     for (let j = this.idx; j < P.length; j++) {
       const dist = P[j].s - sNow;
-      if (dist > 60) break;
+      if (dist > (this.look || 60)) break;
       const allowed = Math.sqrt(P[j].v * P[j].v + 2 * A_BRAKE * Math.max(0, dist));
       if (allowed < target) target = allowed;
       const st = P[j].stop;
@@ -737,7 +881,7 @@ export class TrafficDriver {
     }
     // the car ahead: settle at a gap that grows with speed (each driver has their own idea of how big)
     for (const o of this.others()) {
-      if (o === c) continue;
+      if (o === c || Math.abs(o.pos.y - c.pos.y) > 3.5) continue;
       const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z;
       if (Math.abs(rx) > 40 || Math.abs(rz) > 40) continue;
       const fa = rx * c.f.x + rz * c.f.z;
@@ -754,9 +898,11 @@ export class TrafficDriver {
     // Ties go to whoever comes from the right; for anyone on our left we only brake when it's imminent.
     const vi = Math.max(v, 4), mvx = c.f.x * vi, mvz = c.f.z * vi;
     for (const o of this.others()) {
-      if (o === c) continue;
+      if (o === c || Math.abs(o.pos.y - c.pos.y) > 3.5) continue;
       const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z;
       if (Math.abs(rx) > 30 || Math.abs(rz) > 30) continue;
+      // on the freeway, oncoming traffic stays in its own lanes (round the bends a straight-line guess says otherwise)
+      if (this.hwy && o.vel.x * c.f.x + o.vel.z * c.f.z < 0) continue;
       const fa = rx * c.f.x + rz * c.f.z, lat = rx * c.r.x + rz * c.r.z;
       if (fa < 1) continue;                                  // beside or behind: theirs to avoid
       if (Math.abs(lat) <= 2.1) continue;                    // the car in front: handled above
@@ -766,8 +912,11 @@ export class TrafficDriver {
       const dx = rx + wx * tc, dz = rz + wz * tc;
       if (dx * dx + dz * dz > 2.6 * 2.6) continue;
       if (lat < 0 && tc > 1.2) continue;                     // on our left and not imminent: they yield
+      // both stopped, each waiting for the other: the lower number goes first
+      const ostop = (o.speedAbs ?? 0) < 0.5;
+      if (ostop && v < 0.5 && o.prio !== undefined && this.prio < o.prio) continue;
       const cap = Math.max(0, (tc - 0.9) * 3.5);
-      if (cap < target) { target = cap; ahead = o; }
+      if (cap < target) { target = cap; ahead = o; if (ostop) blocked = true; } // (stuck behind it: may go round)
     }
     return { target, stopNear, blocked, ahead };
   }
@@ -793,6 +942,7 @@ export class TrafficDriver {
 
   update(dt) {
     this.dt = dt;
+    this.me.prio = this.prio;
     if (this.live) this.updateCar(dt); else this.updateGhost(dt);
   }
 
@@ -818,7 +968,7 @@ export class TrafficDriver {
     const s = Math.sin(yaw), c = Math.cos(yaw);
     g.yaw = yaw;
     g.f.x = s; g.f.z = c; g.r.x = -c; g.r.z = s;
-    g.pos.x = p.x + this.off.x; g.pos.z = p.z + this.off.z;
+    g.pos.x = p.x + this.off.x; g.pos.z = p.z + this.off.z; g.pos.y = this.gy || 0;
     g.vel.x = s * g.speed; g.vel.z = c * g.speed;
     g.speedAbs = g.speed;
   }
@@ -952,5 +1102,64 @@ export class TrafficDriver {
     // along the ring at a tee: turning left across the oncoming lane means waiting for a gap
     if (I.kind === 'tee' && st.turn === 'left' && this.boxBusy(I, st.d, true)) return dist < 25;
     return false;
+  }
+}
+
+// ---------------- freeway traffic ----------------
+// Round and round the elevated ring, in its lane, at freeway speed: the same driver (following, braking for the
+// bends, going round something stuck), only its route is the loop instead of the street grid.
+const HWY_V = 24;
+export class HighwayDriver extends TrafficDriver {
+  constructor(car, city, o = {}) {
+    super(car, city, { ...o, from: null });
+    this.hwy = true; this.look = 110; this.gy = city.hwy.y;
+    this.vmax *= HWY_V / CITY.vmax;
+    this.spawnFn = (away, minDist) => city.hwySpot(away, minDist);
+    this.start(o.spot);
+    if (!car) { this.g.speed = o.speed ?? 14; this.ghostPose(0); }
+  }
+
+  start(sp) {
+    this.dirH = sp.dir; this.laneH = sp.lane; this.loopPts = this.city.hwy.loops[sp.dir][sp.lane]; this.li = sp.k;
+    this.pts = []; this.idx = 0; this.gs = 0; this.halted = null; this.commit = null;
+    this.extend();
+  }
+
+  extend() {
+    const P = this.pts, Lp = this.loopPts;
+    while (!P.length || P[P.length - 1].s - P[this.idx].s < 130) {
+      const q = Lp[this.li];
+      this.push(q.x, q.z, Math.min(this.vmax, q.v * this.p.turn));
+      this.li = (this.li + 1) % Lp.length;
+    }
+    if (this.idx > 60) { P.splice(0, this.idx - 2); this.idx = 2; }
+  }
+
+  // knocked off the line, or going round something: the nearest point of a lane (the other lane if asked)
+  replan(otherLane = false) {
+    const c = this.me, loops = this.city.hwy.loops[this.dirH];
+    let best = null, bc = Infinity;
+    for (let lane = 0; lane < 2; lane++) {
+      if (otherLane && lane === this.laneH) continue;
+      const Lp = loops[lane];
+      for (let k = 0; k < Lp.length; k++) { const q = Lp[k], dd = (c.pos.x - q.x) ** 2 + (c.pos.z - q.z) ** 2; if (dd < bc) { bc = dd; best = { lane, k }; } }
+    }
+    const ox = c.pos.x, oz = c.pos.z;
+    // (start just behind it: a path that starts ahead of the car counts as being off it, and it would replan forever)
+    this.start({ dir: this.dirH, lane: best.lane, k: (best.k - 1 + loops[best.lane].length) % loops[best.lane].length });
+    if (!this.live) {
+      this.ghostPose(0);
+      this.off.x += ox - this.g.pos.x; this.off.z += oz - this.g.pos.z;
+      this.ghostPose(0);
+    }
+  }
+
+  // towed and back as a fresh car somewhere else on the freeway
+  reset(car, sp) {
+    this.car = car; this.live = !!car;
+    this.wrecked = false; this.towT = 0; this.wreckT = 0; this.flipT = 0; this.stuck = 0; this.reverseT = 0; this.blockedT = 0; this.lostT = 0;
+    this.launchT = 0; this.shockT = 0;
+    this.start(sp);
+    if (!car) { this.g.speed = 14; this.off.x = this.off.z = 0; this.ghostPose(0); }
   }
 }

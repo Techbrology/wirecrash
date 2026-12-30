@@ -3,7 +3,7 @@ import { Car, AIDriver } from './car.js';
 import { MODELS, MODEL_NAMES, RACE_MODELS } from './models.js';
 import { buildCircuit, buildDownhill, buildSlope, CIRCUIT, OVAL, COUNTRY } from './track.js';
 import { Race, RaceDriver } from './race.js';
-import { buildCity, TrafficDriver, CITY } from './city.js';
+import { buildCity, TrafficDriver, HighwayDriver, CITY } from './city.js';
 import { TrafficManager } from './traffic.js';
 export { MODEL_NAMES };
 
@@ -224,7 +224,7 @@ export const SCENARIOS = [
   {
     key: 'city',
     name: 'City',
-    blurb: 'Free roam downtown: traffic and signals, a park, a parking lot, a construction site with a ramp deck, an elevated highway past the north edge, and street furniture to flatten.',
+    blurb: 'Free roam downtown: traffic and signals, a park, a parking lot, a construction site with a ramp deck, an elevated freeway all the way round with on- and off-ramps, and street furniture to flatten.',
     build(world, mp = null) {
       const host = hostsCars(mp);
       const city = buildCity(world, { host });
@@ -239,11 +239,11 @@ export const SCENARIOS = [
       // traffic spread over the streets, none right on top of you. Offline the city is busy: lots of cars,
       // only the ones near you real (traffic.js). Online every traffic car is real, so fewer of them
       const ghosts = !mp;
-      const nTraffic = !host ? 0 : ghosts ? 110 : 12;
+      const nTraffic = !host ? 0 : ghosts ? 130 : 12, nFreeway = !host ? 0 : ghosts ? 40 : 4;
       const palette = COLORS.parked.concat(COLORS.ai);
       const traffic = (city.traffic = new TrafficManager(world, city, {
         ghosts,
-        makeCar: (x, z, yaw, speed, model, color) => new Car(world, { x, z, yaw, speed, color, model, name: 'traffic', detail: 'std' }),
+        makeCar: (x, z, yaw, speed, model, color, y = 0) => new Car(world, { x, y, z, yaw, speed, color, model, name: 'traffic', detail: 'std' }),
         spawnSpot: (awayFrom, minDist) => {
           const inters = [...city.inters.values()];
           for (let tries = 0; tries < 300; tries++) {
@@ -266,6 +266,14 @@ export const SCENARIOS = [
         const opts = { from: sp.A, dir: sp.d, s: sp.s + 6, lane: sp.lane, model, color, speed: 5 };
         const car = ghosts ? null : traffic.makeCarAt(sp.x, sp.z, sp.yaw, 6, model, color);
         traffic.add(new TrafficDriver(car, city, opts));
+      }
+      // and round the freeway
+      for (let k = 0; k < nFreeway; k++) {
+        const sp = city.hwySpot([player.pos], ghosts ? 60 : 40);
+        if (!sp) break;
+        const model = pickTraffic(nTraffic + k), color = palette[(nTraffic + k) % palette.length];
+        const car = ghosts ? null : traffic.makeCarAt(sp.x, sp.z, sp.yaw, 14, model, color, sp.y);
+        traffic.add(new HighwayDriver(car, city, { spot: sp, model, color, speed: 14 }));
       }
       const ais = traffic.drivers;
       return { player, ais, goal: 'city', city };

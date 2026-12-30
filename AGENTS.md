@@ -28,8 +28,11 @@ with **no build step**: edit a file, reload the page.
   both axes. Streets are 14 m curb to curb with 4 m sidewalks.
 - **Blocks:** the 4 × 4 blocks between the streets (the `BLOCKS` table), each one of
   downtown, midrise, houses, park, parking, gas or construction.
-- **The edge:** a ring of tall buildings around the outside.
-- **Past the north edge:** an elevated highway (`buildHighway()`). Use it as the example for
+- **The edge:** a ring of tall buildings around the outside, with an opening at the middle street
+  of each side.
+- **The outskirts** (`buildOutskirts()`): two more ring roads on grid lines 3 and 4 (225 m and
+  300 m out), four connector streets, and an elevated freeway ring between them with a diamond
+  interchange on each side. Its comment lists what sits how far out. Use it as the example for
   adding a new area.
 
 The player starts at `(-1.75, -52)` facing north, up the middle street (`x = 0`).
@@ -51,6 +54,10 @@ every later building and prop changes.**
   "Testing" below). Only what you meant to change should differ.
 
 ### Rule 2: where two solid pieces meet, mark the joining faces as seams
+
+(This also covers railings laid end to end, and ramps: build a ramp from a chain of
+`roadPieceConvex` pieces with an eased slope, like the freeway ramps, not from one
+`wedgeConvex`. The sharp top of a wedge dents cars that take it fast.)
 
 Static colliders are convex shapes made of planes. Where a ramp meets a deck, or two slabs
 butt together, the hidden faces at the joint can still push a wheel that rolls over the
@@ -105,9 +112,20 @@ All of these are inside `buildCity`.
 ### Traffic
 
 - **How it drives:** `TrafficDriver` (in `city.js`) and `TrafficManager`
-  (`src/traffic.js`) drive only on the street grid, using the intersections in
-  `city.inters` and the lane offsets in `CITY.LANES`. A new road gets no traffic unless
-  it's added to that graph. The highway has none yet.
+  (`src/traffic.js`) drive on the street grid, using the intersections in `city.inters`
+  and the lane offsets in `CITY.LANES`. Every street is 75 m long, between two grid points.
+- **Adding streets:** a new street is a link between two grid points in `city.links`
+  (`city.neighbors()` checks it). A grid point's `kind` decides the rules there:
+  - `signal`: traffic lights;
+  - `tee`: stop signs on the side road;
+  - `corner`: just a turn;
+  - `pass`: nothing crosses, so cars drive straight through.
+  `buildOutskirts()` shows how.
+- **Freeway traffic:** `HighwayDriver` (end of `city.js`) drives the same way, but its route
+  is a loop of lane points (`city.hwy.loops`) instead of the grid. City cars don't use the
+  ramps.
+- **Levels:** drivers ignore anyone more than 3.5 m above or below them, so freeway cars
+  and the street under them don't brake for each other. Ghost cars carry `pos.y`.
 - **Ghost cars:** offline, most traffic is a cheap "ghost" that turns into a real soft-body
   car within about 60 m of the player. Two ghosts must never turn real while overlapping:
   `makeRoom()` in `traffic.js` handles that.
