@@ -110,6 +110,7 @@ export async function loadModels(base = 'assets/', io = null) {
         if (verts.length) model.parts[p] = { nodes: partNodes(p, verts) };
       }
     }
+    if (model.parts.hood) model.parts.hood = hoodGrid(model.parts.hood);
     model.lattices = { std: model.lattice, fine: refineLattice(model.lattice) };
     model.exhaust = exhaustTips(model);
     model.key = name;
@@ -229,6 +230,21 @@ function partNodes(name, arrs) {
   else inner[1] = Math.max(0.3, inner[1] - 0.3);
   nodes.push(inner);
   return nodes;
+}
+
+// The hood as a 3 x 3 grid that can fold and stay bent: the four corners (nodes 0-3, kept first: the
+// hinges and latch use them), the set-back node (4), then the edge midpoints and the centre (5-9).
+// Corner k sits at grid (ia, ib) = CORNER[k].
+const CORNER = [[0, 0], [0, 2], [2, 0], [2, 2]];
+function hoodGrid(pd) {
+  if (pd.grid) return pd;
+  const C = pd.nodes.slice(0, 4), mid = (a, b) => a.map((v, k) => (v + b[k]) / 2);
+  const G = [[C[0], null, C[1]], [null, null, null], [C[2], null, C[3]]];
+  G[0][1] = mid(C[0], C[1]); G[2][1] = mid(C[2], C[3]); G[1][0] = mid(C[0], C[2]); G[1][2] = mid(C[1], C[3]);
+  G[1][1] = mid(G[1][0], G[1][2]);
+  const extra = [[0, 1], [1, 0], [1, 2], [2, 1], [1, 1]];
+  const at = [...CORNER, null, ...extra];
+  return { ...pd, nodes: [...pd.nodes, ...extra.map(([a, b]) => G[a][b])], grid: at };
 }
 
 // Precompute MLS-affine skin weights of positions against rest node positions.

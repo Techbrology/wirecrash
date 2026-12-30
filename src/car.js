@@ -276,10 +276,26 @@ export class Car {
   }
 
   addPart(name, pd, mk, shell, body) {
-    const nodes = pd.nodes.map((l) => { const n = mk(l, { mass: 0.3, r: 0.01, hr: 0.16, mu: 0.5 }); n.part = name; return n; });
+    const mass = pd.grid ? 1.5 / pd.nodes.length : 0.3; // (same total as a 5-node panel)
+    const nodes = pd.nodes.map((l) => { const n = mk(l, { mass, r: 0.01, hr: 0.16, mu: 0.5 }); n.part = name; return n; });
     const beams = [];
-    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
-      beams.push(body.addBeam(new Beam(nodes[i], nodes[j], { k: 1, yieldS: 0.04, plastic: 0.7, breakS: 2, maxRatio: 1.6, damp: 0.06, solid: i < 4 && j < 4, internal: j === 4 })));
+    const panelBeam = (i, j, o) => beams.push(body.addBeam(new Beam(nodes[i], nodes[j], { k: 1, yieldS: 0.04, plastic: 0.7, breakS: 2, maxRatio: 1.6, damp: 0.06, ...o })));
+    if (pd.grid) {
+      // a sheet that folds: each node to its neighbours and across each cell (these are its surface), to
+      // the node two along (they resist a fold, and keep it once it's bent), and all down to the set-back node
+      const at = new Map(pd.grid.map((g, i) => [g && g.join(), i]));
+      const idx = (a, b) => at.get(a + ',' + b);
+      for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) {
+        const i = idx(a, b);
+        if (b < 2) panelBeam(i, idx(a, b + 1), { solid: true });
+        if (a < 2) panelBeam(i, idx(a + 1, b), { solid: true });
+        if (a < 2 && b < 2) { panelBeam(i, idx(a + 1, b + 1), { solid: true }); panelBeam(idx(a + 1, b), idx(a, b + 1), { solid: true }); }
+        if (b === 0) panelBeam(i, idx(a, 2), { internal: true });
+        if (a === 0) panelBeam(i, idx(2, b), { internal: true });
+        panelBeam(i, 4, { internal: true });
+      }
+    } else {
+      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) panelBeam(i, j, { solid: i < 4 && j < 4, internal: j === 4 });
     }
     const part = { name, nodes, beams, bolts: [], stops: [], latch: [], hinge: [], attached: true, detachedBody: null, lift: name === 'hood' };
     const nearest = (n, k, filter = () => true) => shell.filter(filter).sort((a, b) => ldist(a.local, n.local) - ldist(b.local, n.local)).slice(0, k);
