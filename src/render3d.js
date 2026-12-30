@@ -748,7 +748,10 @@ export class Renderer {
       const P = v.lpos, C = v.lcol, base = v.base, c = this._lc || (this._lc = new THREE.Color());
       let k = 0;
       const put = (b, bolt) => {
-        if (b.broken || b.pushOnly || b.pullOnly || k >= P.length) return;
+        if (b.broken || b.pushOnly || k >= P.length) return;
+        // a door's check strap shows (like a bolt) while it's holding the door
+        if (b.pullOnly && (b.a.x - b.b.x) ** 2 + (b.a.y - b.b.y) ** 2 + (b.a.z - b.b.z) ** 2 < (b.rest * 0.97) ** 2) return;
+        if (b.pullOnly) bolt = true;
         const a = b.a, e = b.b;
         P[k] = a.x; P[k + 1] = a.y; P[k + 2] = a.z; P[k + 3] = e.x; P[k + 4] = e.y; P[k + 5] = e.z;
         const dmg = Math.min(1, Math.abs(b.rest / b.rest0 - 1) * 6);

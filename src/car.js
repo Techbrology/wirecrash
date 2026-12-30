@@ -334,8 +334,9 @@ export class Car {
       for (const n of hinges) for (const m of nearest(n, 3)) bolt(n, m, HINGE_BREAK * 0.8, ANCHOR_CRUSH * 1.6, part.hinge);
       // door latches are weak: a solid side hit or a bent frame pops the door open
       for (const n of free) for (const m of nearest(n, 2)) bolt(n, m, DOOR_LATCH, ANCHOR_CRUSH * 0.3, part.latch);
-      // it can't swing into the cabin...
-      for (const n of free) { const m = nearest(n, 1, (q) => Math.abs(q.local[0]) < Math.abs(n.local[0]) - 0.1)[0]; if (m) stop(n, m, ldist(n.local, m.local)); }
+      // it can't be pushed into the cabin: every one of its nodes rests against two points of the frame further in
+      for (const n of nodes) for (const m of nearest(n, 2, (q) => Math.abs(q.local[0]) < Math.abs(n.local[0]) - 0.1)) stop(n, m, ldist(n.local, m.local));
+      part.hingeCorners = hinges;
       // ...and a check strap stops it ~65 degrees open
       const [h0, h1] = hinges.map((q) => q.local);
       const ax = norm3(sub3(h1, h0));
@@ -349,6 +350,7 @@ export class Car {
           b.rest = b.rest0 = ldist(open, m.local);
           b.part = part;
           part.stops.push(b);
+          (part.straps = part.straps || []).push(b);
         }
       }
       part.free = free;
@@ -373,6 +375,14 @@ export class Car {
       part.unlatched = true;
       for (const b of part.latch) if (!b.broken) this.snapBolt(b);
     }
+    // a door or lid whose hinge has torn (one corner loose, or only a bolt or two left) comes right off:
+    // it doesn't dangle from a last bolt or the check strap
+    if (part.hinge.length && part.latch.every((b) => b.broken)) {
+      const hl = part.hinge.filter((b) => !b.broken);
+      const cornerGone = (part.hingeCorners || []).some((n) => part.hinge.every((b) => b.a !== n || b.broken));
+      if (hl.length <= 2 || cornerGone) for (const b of hl) if (!b.broken) this.snapBolt(b);
+      if (!part.attached) return;
+    }
     const left = part.bolts.filter((b) => !b.broken);
     // a panel hanging by a few bolts tears off easily
     if (left.length <= part.bolts.length * 0.4) for (const b of left) { b.breakS *= 0.6; b.breakP *= 0.5; }
@@ -393,6 +403,8 @@ export class Car {
         continue;
       }
       if (this.remote) continue; // a remote car's bolts break when its owner says so
+      // a check strap wrenched 25% past its length snaps, and the door swings free on its hinges
+      if (part.straps) for (const b of part.straps) if (!b.broken && (b.a.x - b.b.x) ** 2 + (b.a.y - b.b.y) ** 2 + (b.a.z - b.b.z) ** 2 > (b.rest * 1.25) ** 2) b.broken = true;
       let crumple = 0;
       for (const b of part.beams) crumple = Math.max(crumple, Math.abs(b.rest / b.rest0 - 1));
       for (const b of part.bolts) {
