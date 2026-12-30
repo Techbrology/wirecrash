@@ -160,6 +160,10 @@ src/audio.js      procedural engine + crash sounds (WebAudio)
 src/main.js       input, camera, HUD, game loop
 ```
 
+## For AI agents
+
+See `AGENTS.md` for how the code fits together and the rules for changing the city map.
+
 ## Older versions
 
 [versions.html](https://techbrology.com/wirecrash/versions.html) lists every update, newest first, with a PLAY button for each (served straight from GitHub by raw.githack.com). It's also under SETTINGS → OLDER VERSIONS in the game.
