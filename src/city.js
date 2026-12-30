@@ -547,14 +547,28 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
         return { x: c.p[0] + r[0] * off, z: c.p[1] + r[1] * off, v: c.arc ? Math.sqrt(3 * rad) : 99, yaw: Math.atan2(t[0], t[1]) };
       });
     }));
-    city.hwy = { y: DH, loops };
+    // the ramps' height along them (the same eased profile the ramps are built from)
+    const SLp = Array.from({ length: 14 }, (_, k) => Math.sin(((k + 0.5) / 14) * Math.PI) ** 2 + 0.08), totp = SLp.reduce((a, b) => a + b);
+    const rampY = (ua) => { const x = (ua - FOOT) / ((AUX0 - FOOT) / 14); if (x <= 0) return 0; if (x >= 14) return DH; let h = 0, k = 0; for (; k < Math.floor(x); k++) h += SLp[k]; return (DH * (h + SLp[k] * (x - k))) / totp; };
+    // where each lane-1 loop point comes off (an exit) and where an on-ramp joins it: going round with +t
+    // (dir 0, outside lanes) the on-ramp joins at u = +162 and you leave at u = -166; dir 1 the other way round
+    const nearestK = (Lp, p) => { let b = 0, bd = Infinity; Lp.forEach((q, k) => { const d = (q.x - p[0]) ** 2 + (q.z - p[1]) ** 2; if (d < bd) { bd = d; b = k; } }); return b; };
+    const exits = [new Map(), new Map()], joins = [new Map(), new Map()];
+    for (const dir of [0, 1]) {
+      const hu = dir === 0 ? 1 : -1, vL = Q + hu * HL[1];
+      SIDES.forEach((sd, si) => {
+        exits[dir].set(nearestK(loops[dir][1], Wp(sd, -hu * 166, vL)), si);
+        joins[dir].set(si, nearestK(loops[dir][1], Wp(sd, hu * 162, vL)));
+      });
+    }
+    city.hwy = { y: DH, loops, sides: SIDES, Wp, Q, DW, HL, FOOT, AUX0, AUX1, rampY, exits, joins };
     city.hwySpot = (awayFrom, minDist) => {
       const ds = city.traffic ? city.traffic.drivers : [];
       for (let tries = 0; tries < 200; tries++) {
         const dir = Math.random() < 0.5 ? 0 : 1, lane = Math.random() < 0.5 ? 0 : 1, Lp = loops[dir][lane];
         const k = Math.floor(Math.random() * Lp.length), q = Lp[k];
         if (awayFrom.some((p) => (p.x - q.x) ** 2 + (p.z - q.z) ** 2 < minDist * minDist)) continue;
-        if (ds.some((d) => d.hwy && (d.me.pos.x - q.x) ** 2 + (d.me.pos.z - q.z) ** 2 < 16 * 16)) continue;
+        if (ds.some((d) => d.onHwy && (d.me.pos.x - q.x) ** 2 + (d.me.pos.z - q.z) ** 2 < 16 * 16)) continue;
         return { hwy: true, dir, lane, k, x: q.x, z: q.z, yaw: q.yaw, y: DH };
       }
       return null;
@@ -659,6 +673,7 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
 
 // ---------------- traffic ----------------
 const TURN_V = { right: 4.6, left: 6.5 };
+const HWY_V = 24;      // freeway speed limit (m/s)
 const A_BRAKE = 3.6;      // comfortable braking (m/s^2)
 const A_STOP = 5.5;       // the most it will use for a light
 
@@ -706,6 +721,8 @@ export class TrafficDriver {
     const p = (this.p = PERSONALITIES[this.kind]);
     const lerp = (a) => a[0] + this.rnd() * (a[1] - a[0]);
     this.vmax = o.vmax ?? CITY.vmax * lerp(p.vmax);
+    this.vmaxH = (this.vmax * HWY_V) / CITY.vmax; // on the freeway
+    this.mode = 'grid';                            // what the route is being planned on: 'grid' streets or the 'hwy' loop
     this.react = lerp(p.react);
     this.model = o.model || (car && car.model) || null;
     this.color = o.color || (car && car.color) || '#888';
@@ -733,6 +750,7 @@ export class TrafficDriver {
     this.car = car; this.live = !!car;
     this.wrecked = false; this.towT = 0; this.wreckT = 0; this.flipT = 0; this.stuck = 0; this.reverseT = 0; this.blockedT = 0; this.lostT = 0;
     this.launchT = 0; this.shockT = 0;
+    if (sp.hwy) { this.startHwy(sp); if (!car) { this.g.speed = 14; this.off.x = this.off.z = 0; this.ghostPose(0); } return; }
     this.plan(sp.A, sp.d, sp.s, sp.lane);
     if (!car) { this.gs = 6; this.g.speed = 4; this.off.x = this.off.z = 0; this.ghostPose(0); }
   }
@@ -740,6 +758,7 @@ export class TrafficDriver {
   // start on the street from intersection `A` heading `d`, s m along it
   plan(A, d, s, lane) {
     const city = this.city;
+    this.mode = 'grid';
     this.route = [A, city.inter(A.i + d[0], A.j + d[1])];
     this.pts = []; this.idx = 0; this.halted = null; this.commit = null; this.gs = 0;
     this.chooseNext(); this.chooseNext();
@@ -764,14 +783,19 @@ export class TrafficDriver {
     R.push(this.city.inter(B.i + d[0], B.j + d[1]));
   }
 
-  push(x, z, v, stop = null) {
+  push(x, z, v, stop = null, y = 0, hw = false) {
     const P = this.pts, last = P[P.length - 1];
     const s = last ? last.s + Math.hypot(x - last.x, z - last.z) : 0;
-    P.push({ x, z, v, s, stop });
+    P.push({ x, z, v, s, stop, y, hw });
   }
 
+  // on the freeway or a ramp right now (the route ahead may already be planned onto the other)
+  get onHwy() { const q = this.pts[this.idx]; return !!(q && q.hw); }
+
   // the straight run from s0 to the stop line, then the turn through the intersection
-  addStraight(A, d, s0, lane, from = lane) {
+  addStraight(A, d, s0, lane, from = lane, noRamp = false) {
+    // between the two outer rings, under the freeway: some take the on-ramp
+    if (!noRamp && this.city.hwy && this.rampAhead(A, d) && this.rnd() < 0.5) { this.takeOnRamp(A, d, s0, from); return; }
     const off = CITY.LANES[lane], offA = CITY.LANES[from], C = [A.x, A.z];
     const s1 = S - STOP;
     // changing lanes: drift across over ~25 m, starting a little after the corner
@@ -809,15 +833,101 @@ export class TrafficDriver {
   // keep ~70 m of route ahead
   extend() {
     const P = this.pts;
-    while (P.length && P[P.length - 1].s - P[this.idx].s < 70) {
+    while (P.length && P[P.length - 1].s - P[this.idx].s < 130) {
+      if (this.mode === 'hwy') { this.hwyStep(); continue; }
       const n = this.nextStart;
       this.addStraight(n.A, n.d, n.s, n.lane, n.from);
     }
     if (this.idx > 60) { P.splice(0, this.idx - 2); this.idx = 2; }
   }
 
+  // ---- the freeway ----
+  startHwy(sp) {
+    this.pts = []; this.idx = 0; this.gs = 0; this.halted = null; this.commit = null;
+    this.joinHwy(sp.dir, sp.lane, sp.k);
+    this.extend();
+  }
+  joinHwy(dir, lane, k) {
+    this.mode = 'hwy'; this.dirH = dir; this.laneH = lane; this.loopPts = this.city.hwy.loops[dir][lane]; this.li = k;
+    const q = this.loopPts[k];
+    if (!this.pts.length) { this.push(q.x, q.z, Math.min(this.vmaxH, q.v * this.p.turn), null, this.city.hwy.y, true); this.li = (k + 1) % this.loopPts.length; }
+  }
+  hwyStep() {
+    const H = this.city.hwy, Lp = this.loopPts, q = Lp[this.li];
+    this.push(q.x, q.z, Math.min(this.vmaxH, q.v * this.p.turn), null, H.y, true);
+    // an exit coming up (from the right-hand lane): some take it
+    const si = this.laneH === 1 ? H.exits[this.dirH].get(this.li) : undefined;
+    this.li = (this.li + 1) % Lp.length;
+    if (si !== undefined && this.rnd() < 0.2) this.takeOffRamp(H.sides[si], this.dirH);
+  }
+
+  // which way the connector street A -> next runs under the freeway, if it does: dn +1 out, -1 in
+  rampAhead(A, d) {
+    const r = (I) => Math.max(Math.abs(I.i), Math.abs(I.j));
+    const B = this.city.inter(A.i + d[0], A.j + d[1]);
+    if (!B || !(A.i === 0 || A.j === 0) || !(B.i === 0 || B.j === 0)) return null;
+    const dn = r(A) === 3 && r(B) === 4 ? 1 : r(A) === 4 && r(B) === 3 ? -1 : 0;
+    if (!dn) return null;
+    const sd = this.city.hwy.sides.find((q) => q.n[0] === dn * d[0] && q.n[1] === dn * d[1]);
+    return { dn, sd };
+  }
+
+  // a quarter turn as a curve through the corner K, in the side's own (u, v) frame
+  curveUV(sd, P0, K, P2, v, n = 8, y = 0) {
+    const W = this.city.hwy.Wp;
+    for (let k = 1; k <= n; k++) {
+      const t = k / n, a = (1 - t) * (1 - t), b = 2 * t * (1 - t), c = t * t;
+      const p = W(sd, a * P0[0] + b * K[0] + c * P2[0], a * P0[1] + b * K[1] + c * P2[1]);
+      this.push(p[0], p[1], v, null, y, false);
+    }
+  }
+
+  // off the connector street, up a ramp, down the merge lane and into the freeway's right-hand lane.
+  // Heading out the on-ramp is on the right just past the first ring (it joins the inside lanes);
+  // heading in it's on the right just before (it joins the outside lanes)
+  takeOnRamp(A, d, s0, from) {
+    const H = this.city.hwy, { dn, sd } = this.rampAhead(A, d), W = H.Wp;
+    const hu = -dn, dir = dn > 0 ? 1 : 0;                 // which way the ramp climbs (in u), and the lanes it joins
+    const vf = H.Q - dn * (H.DW + 4), vL = H.Q - dn * H.HL[1];
+    const v0 = dn > 0 ? 3 * S + s0 : 4 * S - s0, u0 = -dn * CITY.LANES[from];
+    const turnV = (TURN_V.right || 5) * this.p.turn;
+    // on along the street a little, then the turn onto the ramp's foot
+    const p0 = W(sd, u0, v0); this.push(p0[0], p0[1], this.vmax);
+    this.curveUV(sd, [u0, v0], [u0, vf], [hu * (H.FOOT + 2), vf], turnV);
+    for (let u = H.FOOT + 5; u <= H.AUX0; u += 3) { const p = W(sd, hu * u, vf); this.push(p[0], p[1], Math.min(this.vmaxH, 8 + u * 0.1), null, H.rampY(u), true); }
+    // the merge lane: ease over into the lane
+    for (let u = H.AUX0 + 3; u <= H.AUX1 + 4; u += 3) {
+      const t = Math.max(0, Math.min(1, (u - (H.AUX0 + 6)) / (H.AUX1 - H.AUX0 - 10))), e = t * t * (3 - 2 * t);
+      const p = W(sd, hu * u, vf + (vL - vf) * e); this.push(p[0], p[1], Math.min(this.vmaxH, 18 + t * 4), null, H.y, true);
+    }
+    this.joinHwy(dir, 1, H.joins[dir].get(H.sides.indexOf(sd)));
+  }
+
+  // off the freeway: over into the exit lane, down the ramp, and a turn onto the connector street
+  takeOffRamp(sd, dir) {
+    const H = this.city.hwy, W = H.Wp, hu = dir === 0 ? 1 : -1;
+    const vL = H.Q + hu * H.HL[1], vf = H.Q + hu * (H.DW + 4);
+    for (let u = 163; u >= H.AUX0; u -= 3) {
+      const t = Math.max(0, Math.min(1, (160 - u) / 36)), e = t * t * (3 - 2 * t);
+      const p = W(sd, -hu * u, vL + (vf - vL) * e); this.push(p[0], p[1], Math.min(this.vmaxH, 22 - t * 6), null, H.y, true);
+    }
+    for (let u = H.AUX0 - 3; u >= H.FOOT; u -= 3) { const p = W(sd, -hu * u, vf); this.push(p[0], p[1], Math.max(7, Math.min(16, u * 0.16)), null, H.rampY(u), true); }
+    // mostly back in toward the city, sometimes out to the outer ring
+    const dn = this.rnd() < 0.6 ? -1 : 1, ul = -dn * CITY.LANES[1], v2 = vf + dn * 10;
+    this.curveUV(sd, [-hu * H.FOOT, vf], [ul, vf], [ul, v2], (TURN_V.right || 5) * this.p.turn);
+    // and carry on along the street grid from there
+    const n = [sd.n[0], sd.n[1]], A = this.city.inter(n[0] * (dn > 0 ? 3 : 4), n[1] * (dn > 0 ? 3 : 4));
+    const d = [n[0] * dn, n[1] * dn], s = (dn > 0 ? v2 - 3 * S : 4 * S - v2) + 3;
+    this.mode = 'grid';
+    this.route = [A, this.city.inter(A.i + d[0], A.j + d[1])];
+    this.chooseNext(); this.chooseNext();
+    const lane = s < S - STOP - 36 ? this.laneFor(this.turnAt(1)) : 1;
+    this.addStraight(A, d, s, lane, 1, true);
+  }
+
   // knocked off the route (or going round something): pick up the nearest lane going roughly our way
   replan(otherLane = false) {
+    if (this.city.hwy && (this.me.pos.y > 5 || (this.onHwy && this.mode === 'hwy' && this.me.pos.y > 2))) return this.replanHwy(otherLane);
     const c = this.me, city = this.city;
     let best = null, bc = Infinity;
     for (const A of city.inters.values()) for (const d of city.neighbors(A)) {
@@ -865,10 +975,10 @@ export class TrafficDriver {
   // how fast it wants to go now: the route's limits and curves, lights and signs, the car ahead
   speedTarget(c, sNow, v) {
     const P = this.pts;
-    let target = this.vmax, stopNear = false, blocked = false, ahead = null;
+    let target = this.vmaxH, stopNear = false, blocked = false, ahead = null;
     for (let j = this.idx; j < P.length; j++) {
       const dist = P[j].s - sNow;
-      if (dist > (this.look || 60)) break;
+      if (dist > (this.onHwy ? 110 : 60)) break;
       const allowed = Math.sqrt(P[j].v * P[j].v + 2 * A_BRAKE * Math.max(0, dist));
       if (allowed < target) target = allowed;
       const st = P[j].stop;
@@ -902,7 +1012,7 @@ export class TrafficDriver {
       const rx = o.pos.x - c.pos.x, rz = o.pos.z - c.pos.z;
       if (Math.abs(rx) > 30 || Math.abs(rz) > 30) continue;
       // on the freeway, oncoming traffic stays in its own lanes (round the bends a straight-line guess says otherwise)
-      if (this.hwy && o.vel.x * c.f.x + o.vel.z * c.f.z < 0) continue;
+      if (this.onHwy && o.vel.x * c.f.x + o.vel.z * c.f.z < 0) continue;
       const fa = rx * c.f.x + rz * c.f.z, lat = rx * c.r.x + rz * c.r.z;
       if (fa < 1) continue;                                  // beside or behind: theirs to avoid
       if (Math.abs(lat) <= 2.1) continue;                    // the car in front: handled above
@@ -949,13 +1059,13 @@ export class TrafficDriver {
   // ---- as a ghost: along the path, no physics ----
   pathAt(s) {
     const P = this.pts;
-    if (!P.length) return { x: this.g.pos.x, z: this.g.pos.z };
+    if (!P.length) return { x: this.g.pos.x, z: this.g.pos.z, y: this.g.pos.y };
     let i = Math.max(0, Math.min(this.idx, P.length - 1));
     while (i > 0 && P[i].s > s) i--;
     while (i < P.length - 2 && P[i + 1].s <= s) i++;
     const a = P[i], b = P[Math.min(P.length - 1, i + 1)];
     const t = b.s > a.s ? Math.max(0, Math.min(1, (s - a.s) / (b.s - a.s))) : 0;
-    return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+    return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, y: (a.y || 0) + ((b.y || 0) - (a.y || 0)) * t };
   }
 
   ghostPose(dt) {
@@ -968,7 +1078,7 @@ export class TrafficDriver {
     const s = Math.sin(yaw), c = Math.cos(yaw);
     g.yaw = yaw;
     g.f.x = s; g.f.z = c; g.r.x = -c; g.r.z = s;
-    g.pos.x = p.x + this.off.x; g.pos.z = p.z + this.off.z; g.pos.y = this.gy || 0;
+    g.pos.x = p.x + this.off.x; g.pos.z = p.z + this.off.z; g.pos.y = p.y || 0;
     g.vel.x = s * g.speed; g.vel.z = c * g.speed;
     g.speedAbs = g.speed;
   }
@@ -982,7 +1092,7 @@ export class TrafficDriver {
     const T = this.speedTarget(g, this.gs, v);
     const target = this.launch(T.target, v, dt);
     // pull away gently (each driver as hard as they like), brake as hard as it takes; no sudden jolts
-    const want = target > v ? Math.min(this.p.acc * (1 - 0.5 * (v / (this.vmax + 1)) ** 2), (target - v) * 1.2) : Math.max(-A_STOP * 1.6, (target - v) * 2.2);
+    const want = target > v ? Math.min(this.p.acc * (1 - 0.5 * (v / ((this.onHwy ? this.vmaxH : this.vmax) + 1)) ** 2), (target - v) * 1.2) : Math.max(-A_STOP * 1.6, (target - v) * 2.2);
     this.ga = want > this.ga ? Math.min(want, this.ga + 5 * dt) : Math.max(want, this.ga - 14 * dt);
     g.speed = Math.max(0, v + this.ga * dt);
     if (target < 0.05 && g.speed < 0.3) { g.speed = 0; this.ga = Math.min(this.ga, 0); }
@@ -1018,7 +1128,8 @@ export class TrafficDriver {
     let t = 0;
     while (this.idx < P.length - 1) {
       const p = P[this.idx], q = P[this.idx + 1];
-      const ex = q.x - p.x, ez = q.z - p.z, l2 = ex * ex + ez * ez || 1;
+      const ex = q.x - p.x, ez = q.z - p.z, l2 = ex * ex + ez * ez;
+      if (l2 < 1e-6) { this.idx++; continue; } // (a repeated point)
       t = ((c.pos.x - p.x) * ex + (c.pos.z - p.z) * ez) / l2;
       if (t > 1) this.idx++; else break;
     }
@@ -1067,6 +1178,30 @@ export class TrafficDriver {
     this.wreckT = c.speedAbs < 0.5 && (target > 3 || this.blockedT > 0) && this.shockT <= 0 ? this.wreckT + dt : 0;
   }
 
+  // on the freeway and knocked off the line, or going round something: the nearest point of a lane going
+  // our way (the other lane if asked)
+  replanHwy(otherLane = false) {
+    const c = this.me, H = this.city.hwy;
+    let best = null, bc = Infinity;
+    for (const dir of [0, 1]) for (let lane = 0; lane < 2; lane++) {
+      if (otherLane && dir === this.dirH && lane === this.laneH) continue;
+      const Lp = H.loops[dir][lane];
+      for (let k = 0; k < Lp.length; k += 2) {
+        const q = Lp[k], head = c.f.x * Math.sin(q.yaw) + c.f.z * Math.cos(q.yaw);
+        const cost = (c.pos.x - q.x) ** 2 + (c.pos.z - q.z) ** 2 + (1 - head) * 400;
+        if (cost < bc) { bc = cost; best = { dir, lane, k }; }
+      }
+    }
+    const ox = c.pos.x, oz = c.pos.z, n = H.loops[best.dir][best.lane].length;
+    // (start just behind it: a path that starts ahead of the car counts as being off it, and it would replan forever)
+    this.startHwy({ dir: best.dir, lane: best.lane, k: (best.k - 1 + n) % n });
+    if (!this.live) {
+      this.ghostPose(0);
+      this.off.x += ox - this.g.pos.x; this.off.z += oz - this.g.pos.z;
+      this.ghostPose(0);
+    }
+  }
+
   mustStop(st, dist, v) {
     const I = st.inter, city = this.city, axis = st.d[0] ? 0 : 1, p = this.p;
     if (this.commit === st) return false;
@@ -1106,60 +1241,13 @@ export class TrafficDriver {
 }
 
 // ---------------- freeway traffic ----------------
-// Round and round the elevated ring, in its lane, at freeway speed: the same driver (following, braking for the
-// bends, going round something stuck), only its route is the loop instead of the street grid.
-const HWY_V = 24;
+// A driver that starts out on the freeway (and comes back there when it's towed). Any driver can be on
+// either: freeway drivers take the exits, city drivers take the on-ramps (TrafficDriver.takeOnRamp/OffRamp).
 export class HighwayDriver extends TrafficDriver {
   constructor(car, city, o = {}) {
     super(car, city, { ...o, from: null });
-    this.hwy = true; this.look = 110; this.gy = city.hwy.y;
-    this.vmax *= HWY_V / CITY.vmax;
     this.spawnFn = (away, minDist) => city.hwySpot(away, minDist);
-    this.start(o.spot);
+    this.startHwy(o.spot);
     if (!car) { this.g.speed = o.speed ?? 14; this.ghostPose(0); }
-  }
-
-  start(sp) {
-    this.dirH = sp.dir; this.laneH = sp.lane; this.loopPts = this.city.hwy.loops[sp.dir][sp.lane]; this.li = sp.k;
-    this.pts = []; this.idx = 0; this.gs = 0; this.halted = null; this.commit = null;
-    this.extend();
-  }
-
-  extend() {
-    const P = this.pts, Lp = this.loopPts;
-    while (!P.length || P[P.length - 1].s - P[this.idx].s < 130) {
-      const q = Lp[this.li];
-      this.push(q.x, q.z, Math.min(this.vmax, q.v * this.p.turn));
-      this.li = (this.li + 1) % Lp.length;
-    }
-    if (this.idx > 60) { P.splice(0, this.idx - 2); this.idx = 2; }
-  }
-
-  // knocked off the line, or going round something: the nearest point of a lane (the other lane if asked)
-  replan(otherLane = false) {
-    const c = this.me, loops = this.city.hwy.loops[this.dirH];
-    let best = null, bc = Infinity;
-    for (let lane = 0; lane < 2; lane++) {
-      if (otherLane && lane === this.laneH) continue;
-      const Lp = loops[lane];
-      for (let k = 0; k < Lp.length; k++) { const q = Lp[k], dd = (c.pos.x - q.x) ** 2 + (c.pos.z - q.z) ** 2; if (dd < bc) { bc = dd; best = { lane, k }; } }
-    }
-    const ox = c.pos.x, oz = c.pos.z;
-    // (start just behind it: a path that starts ahead of the car counts as being off it, and it would replan forever)
-    this.start({ dir: this.dirH, lane: best.lane, k: (best.k - 1 + loops[best.lane].length) % loops[best.lane].length });
-    if (!this.live) {
-      this.ghostPose(0);
-      this.off.x += ox - this.g.pos.x; this.off.z += oz - this.g.pos.z;
-      this.ghostPose(0);
-    }
-  }
-
-  // towed and back as a fresh car somewhere else on the freeway
-  reset(car, sp) {
-    this.car = car; this.live = !!car;
-    this.wrecked = false; this.towT = 0; this.wreckT = 0; this.flipT = 0; this.stuck = 0; this.reverseT = 0; this.blockedT = 0; this.lostT = 0;
-    this.launchT = 0; this.shockT = 0;
-    this.start(sp);
-    if (!car) { this.g.speed = 14; this.off.x = this.off.z = 0; this.ghostPose(0); }
   }
 }

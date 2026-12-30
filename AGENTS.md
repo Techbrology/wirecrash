@@ -121,9 +121,14 @@ All of these are inside `buildCity`.
   - `corner`: just a turn;
   - `pass`: nothing crosses, so cars drive straight through.
   `buildOutskirts()` shows how.
-- **Freeway traffic:** `HighwayDriver` (end of `city.js`) drives the same way, but its route
-  is a loop of lane points (`city.hwy.loops`) instead of the grid. City cars don't use the
-  ramps.
+- **Freeway traffic:** every driver is in one of two modes. In `'grid'` its route is planned
+  street by street; in `'hwy'` it follows a loop of lane points (`city.hwy.loops`). Each
+  route point carries its height `y`, and `hw` for freeway and ramp points (`onHwy` reads
+  it).
+- **Using the ramps:** `takeOnRamp` (from a connector street under the freeway) and
+  `takeOffRamp` (from the right-hand lane, at the points in `city.hwy.exits`) add the ramp
+  path and switch the route over. `HighwayDriver` is just a driver that starts out on the
+  freeway.
 - **Levels:** drivers ignore anyone more than 3.5 m above or below them, so freeway cars
   and the street under them don't brake for each other. Ghost cars carry `pos.y`.
 - **Ghost cars:** offline, most traffic is a cheap "ghost" that turns into a real soft-body
