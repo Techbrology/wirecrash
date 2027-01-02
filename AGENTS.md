@@ -35,6 +35,12 @@ with **no build step**: edit a file, reload the page.
   interchange on each side. Its comment lists what sits how far out. Use it as the example for
   adding a new area.
 
+Options: `outskirts: false` builds the city as it was before the freeway (used by the
+"City (no freeway)" map), and `lite: true` is the low-detail city (no windows, fewer small
+props; the "City (low detail)" map). All three city maps are `cityScenario()` in
+`src/scenarios.js`. A change to the city shows up in all three unless it's in
+`buildOutskirts()`.
+
 The player starts at `(-1.75, -52)` facing north, up the middle street (`x = 0`).
 `src/cityview.js` draws the result. Collision comes from what `buildCity` adds to the world.
 

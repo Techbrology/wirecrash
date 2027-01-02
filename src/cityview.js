@@ -98,16 +98,17 @@ function propMaterials() {
     pumptop: std({ color: '#f2f2ee' }),
   };
 }
-function propGeometries() {
+function propGeometries(lite) {
+  // (low detail: fewer sides all round)
   const oct = new THREE.CylinderGeometry(0.5, 0.5, 1, 8); oct.rotateY(Math.PI / 8); oct.rotateX(Math.PI / 2);
-  const cyl90 = new THREE.CylinderGeometry(0.5, 0.5, 1, 10); cyl90.rotateZ(Math.PI / 2);
+  const cyl90 = new THREE.CylinderGeometry(0.5, 0.5, 1, lite ? 6 : 10); cyl90.rotateZ(Math.PI / 2);
   return {
     box: new THREE.BoxGeometry(1, 1, 1),
-    sphere: new THREE.IcosahedronGeometry(0.5, 1),
-    cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 12),
+    sphere: new THREE.IcosahedronGeometry(0.5, lite ? 0 : 1),
+    cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, lite ? 6 : 12),
     cyl90, oct,
-    segcyl: new THREE.CylinderGeometry(1, 1, 1, 8, 1, true),
-    segcone: new THREE.ConeGeometry(1, 1, 10),
+    segcyl: new THREE.CylinderGeometry(1, 1, 1, lite ? 5 : 8, 1, true),
+    segcone: new THREE.ConeGeometry(1, 1, lite ? 5 : 10),
   };
 }
 
@@ -195,7 +196,9 @@ export class CityView {
     const mats = new Map();
     for (const A of by.values()) {
       const style = A.style;
-      if (!mats.has(style)) mats.set(style, std({ map: facadeTexture(style), vertexColors: true, roughness: style === 'tower' ? 0.35 : 0.85, metalness: style === 'tower' ? 0.25 : 0 }));
+      // (the low-detail city: plain walls, no windows)
+      if (!mats.has(style)) mats.set(style, this.city.lite ? std({ vertexColors: true, roughness: 0.9, flatShading: true })
+        : std({ map: facadeTexture(style), vertexColors: true, roughness: style === 'tower' ? 0.35 : 0.85, metalness: style === 'tower' ? 0.25 : 0 }));
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(A.pos, 3));
       g.setAttribute('normal', new THREE.Float32BufferAttribute(A.nrm, 3));
@@ -237,7 +240,7 @@ export class CityView {
   }
 
   buildProps() {
-    const mats = (this.mats = propMaterials()), geos = propGeometries();
+    const mats = (this.mats = propMaterials()), geos = propGeometries(this.city.lite);
     const count = new Map();
     const keyOf = (pt) => (pt.seg ? (pt.geo === 'cone' ? 'segcone' : 'segcyl') : pt.geo) + '|' + pt.mat;
     for (const p of this.city.props.list) for (const pt of p.parts) { const k = keyOf(pt); count.set(k, (count.get(k) || 0) + 1); }

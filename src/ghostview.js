@@ -132,7 +132,8 @@ export class GhostView {
       const dist = Math.hypot(g.pos.x - cam.x, g.pos.z - cam.z);
       if (this.R.cityOpt && dist > CITY_OPT.GHOST_FAR) continue;
       let k = 0;
-      while (dist > LODS[k].upTo) k++;
+      // (the low-detail city uses the coarse shape from 50 m)
+      while (dist > (this.traffic.city && this.traffic.city.lite && k === 0 ? 50 : LODS[k].upTo)) k++;
       const M = lods[k];
       if (M.n >= M.cap) continue;
       const s = Math.sin(g.yaw), c = Math.cos(g.yaw), e = M.matrix.array, o = M.n * 16;

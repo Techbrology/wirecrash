@@ -16,6 +16,8 @@ const ARENA_BOUNDS = {
   ramp: [-45, 45, -130, 150],
   derby: [-48, 48, -48, 48],
   city: [-172, 172, -172, 172],
+  citylite: [-172, 172, -172, 172],
+  cityclassic: [-178, 178, -178, 178],
 };
 
 function sceneFor(index) {

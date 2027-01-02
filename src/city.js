@@ -89,14 +89,19 @@ const PALETTE = {
   houses: ['#e6dcc6', '#c9d6c4', '#d9c3a5', '#bfcbd6', '#e8d29a', '#d6b4a8'],
 };
 
-export function buildCity(world, { seed = 7, host = true } = {}) {
+// Options: `outskirts: false` is the city as it was before the freeway (the edge closed all the way
+// round, nothing beyond it). `lite` is the low-detail version: no windows (cityview), and only the
+// bigger street furniture (no benches, meters, news boxes or trash cans).
+const LITE_SKIP = new Set(['bench', 'meter', 'newsbox', 'trashcan']);
+export function buildCity(world, { seed = 7, host = true, outskirts = true, lite = false } = {}) {
   const rnd = mulberry(seed);
   const pick = (a) => a[Math.floor(rnd() * a.length)];
   const add = (cv, kind) => { if (kind) cv.kind = kind; world.addConvex(cv); return cv; };
   const props = new Props(world);
+  if (lite) { const add0 = props.add.bind(props); props.add = (type, ...a) => (LITE_SKIP.has(type) ? null : add0(type, ...a)); }
   const city = {
     props, marks: [], buildings: [], roofs: [], inters: new Map(), lots: [], parkedSpots: [], time: 0,
-    traffic: [], stats: { smashed: 0, wrecked: 0, redLights: 0 }, bounds: EDGE + 14, lifts: [],
+    traffic: [], stats: { smashed: 0, wrecked: 0, redLights: 0 }, bounds: EDGE + 14, lifts: [], lite,
   };
   world.city = city;
   const mark = (poly, color, y = 0.012) => city.marks.push({ poly, color, y });
@@ -338,15 +343,20 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
   const GAP = HW + SW;
   for (const s of [-1, 1]) {
     const z0 = s > 0 ? L + HW : -EDGE, z1 = s > 0 ? EDGE : -L - HW;
-    add(curbSlab(chamferRect(-EDGE, z0, -HW, z1, [0, 0, 0, 0]))); add(curbSlab(chamferRect(HW, z0, EDGE, z1, [0, 0, 0, 0])));
-    add(curbSlab(chamferRect(z0, -L - HW, z1, -HW, [0, 0, 0, 0]))); add(curbSlab(chamferRect(z0, HW, z1, L + HW, [0, 0, 0, 0])));
+    if (outskirts) {
+      add(curbSlab(chamferRect(-EDGE, z0, -HW, z1, [0, 0, 0, 0]))); add(curbSlab(chamferRect(HW, z0, EDGE, z1, [0, 0, 0, 0])));
+      add(curbSlab(chamferRect(z0, -L - HW, z1, -HW, [0, 0, 0, 0]))); add(curbSlab(chamferRect(z0, HW, z1, L + HW, [0, 0, 0, 0])));
+    } else {
+      add(curbSlab(chamferRect(-EDGE, z0, EDGE, z1, [0, 0, 0, 0])));
+      add(curbSlab(chamferRect(z0, -L - HW, z1, L + HW, [0, 0, 0, 0])));
+    }
     const e0 = s > 0 ? EDGE : -EDGE - 14, e1 = s > 0 ? EDGE + 14 : -EDGE;
     for (let a = -EDGE; a < EDGE - 1; ) {
       const w = 14 + rnd() * 16, b = Math.min(EDGE, a + w), h = 14 + rnd() * 30, st = rnd() < 0.5 ? 'brick' : 'tower';
       const col = pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown);
       const h2 = h * (0.8 + rnd() * 0.4), col2 = pick(st === 'brick' ? PALETTE.midrise : PALETTE.downtown);
       // split around the opening
-      const row = (fn) => { if (a < GAP && b > -GAP) { if (-GAP - a > 3) fn(a, -GAP); if (b - GAP > 3) fn(GAP, b); } else fn(a, b); };
+      const row = (fn) => { if (outskirts && a < GAP && b > -GAP) { if (-GAP - a > 3) fn(a, -GAP); if (b - GAP > 3) fn(GAP, b); } else fn(a, b); };
       row((p, q) => building(p, e0, q, e1, h, st, col));
       row((p, q) => building(e0, p, e1, q, h2, st, col2));
       a = b + 0.6;
@@ -355,10 +365,10 @@ export function buildCity(world, { seed = 7, host = true } = {}) {
   // the outer sidewalk's street furniture: lamps facing the ring road
   for (const [n, t] of [[[0, 1], [1, 0]], [[0, -1], [-1, 0]], [[1, 0], [0, -1]], [[-1, 0], [0, 1]]]) {
     const C = [n[0] * (L + HW), n[1] * (L + HW)];
-    sides.push({ block: { type: 'outer' }, C, n: [-n[0], -n[1]], t, half: L - 10, gaps: [[-GAP - 1, GAP + 1]], outer: true });
+    sides.push({ block: { type: 'outer' }, C, n: [-n[0], -n[1]], t, half: L - 10, gaps: outskirts ? [[-GAP - 1, GAP + 1]] : [], outer: true });
   }
 
-  buildOutskirts();
+  if (outskirts) buildOutskirts();
   // ---------- the outskirts: two ring roads and an elevated freeway around the whole city ----------
   // (its own random numbers, so the city inside comes out exactly as before)
   //  v = distance out from the centre on each side:

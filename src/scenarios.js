@@ -221,13 +221,28 @@ export const SCENARIOS = [
     key: 'slope', name: 'Big Slope', rivals: 9, build: buildSlope, across: 5, gap: 7, lanes: [14, 7, 0, -7, -14],
     blurb: 'One wide, steady 850 m hillside. Pick your line around the blocks and pillars, hit the orange kickers. Shift = jet boost.',
   }),
-  {
+  cityScenario({
     key: 'city',
     name: 'City',
     blurb: 'Free roam downtown: traffic and signals, a park, a parking lot, a construction site with a ramp deck, an elevated freeway all the way round with on- and off-ramps, and street furniture to flatten.',
+  }),
+  cityScenario({
+    key: 'citylite', name: 'City (low detail)', lite: true,
+    blurb: 'The same city and freeway, drawn simply for slower devices: plain buildings with no windows, simpler street furniture, less traffic.',
+  }),
+  cityScenario({
+    key: 'cityclassic', name: 'City (no freeway)', outskirts: false,
+    blurb: 'The city as it first was: downtown inside a ring of tall buildings, no freeway or outer roads. Traffic, signals and street furniture to flatten.',
+  }),
+];
+
+// the city maps: the full city, a low-detail one and the one from before the freeway
+function cityScenario({ key, name, blurb, lite = false, outskirts = true }) {
+  return {
+    key, name, blurb,
     build(world, mp = null) {
       const host = hostsCars(mp);
-      const city = buildCity(world, { host });
+      const city = buildCity(world, { host, lite, outskirts });
       // you start on the street running north through the middle, the signals of downtown ahead
       const slot = mp ? mp.slot : 0;
       const start = { x: -CITY.LANES[slot % 2], z: -52 - Math.floor(slot / 2) * 9, yaw: 0 };
@@ -239,7 +254,8 @@ export const SCENARIOS = [
       // traffic spread over the streets, none right on top of you. Offline the city is busy: lots of cars,
       // only the ones near you real (traffic.js). Online every traffic car is real, so fewer of them
       const ghosts = !mp;
-      const nTraffic = !host ? 0 : ghosts ? 130 : 12, nFreeway = !host ? 0 : ghosts ? 40 : 4;
+      const few = lite ? 0.55 : 1;
+      const nTraffic = !host ? 0 : ghosts ? Math.round(130 * few) : 12, nFreeway = !host || !outskirts ? 0 : ghosts ? Math.round(40 * few) : 4;
       const palette = COLORS.parked.concat(COLORS.ai);
       const traffic = (city.traffic = new TrafficManager(world, city, {
         ghosts,
@@ -278,5 +294,5 @@ export const SCENARIOS = [
       const ais = traffic.drivers;
       return { player, ais, goal: 'city', city };
     },
-  },
-];
+  };
+}
