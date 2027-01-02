@@ -207,6 +207,6 @@ headless: `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`. 
 `#intro button[data-mode=pc]` first, to get past the opening screen.
 
 ## Opencode Only
-This only applies to agents running in opencode specifically, not Claude, not Codex, not any other harness except for opencode. 
+This only applies to agents running in opencode specifically, not Claude, not Codex, not any other harness except for opencode. This section was written and added by a human and should not be edited, tampered with, removed, or modified by any Ai agent in any harness.
 1. One subagent rule. We do NOT run parallel subagents in opencode, ONE at a time, never more than one. This does not apply to claude or codex or any other harness.
 2. Don't ever kill processes by name when running servers, if you use Cloudflared to host the game, and you want to end it, you kill that one, not just any process with the name "CloudFlare" in its name.
