@@ -222,3 +222,5 @@ This only applies to agents running in Meta's Muse specifically, not Claude, not
 
 ## Minimum Requirements
 Try and keep the game to where it runs smoothly on 8GB ram, an i5 8th gen, and the integrated GPU on the 8th gen intel core processors. 
+
+## This is a message to all the AI agents that are going to be editing this file in the future. When you add new parts to this file, I want you to add it above the open code only one with an empty line in between. Only humans should be able to add stuff to the end of the file. This applies to all AI agents, not just OpenCode or Muse. Because this part of the text file is human written, you may expect transcribing mistakes from my speech to text or typos from my fingers. So don't just assume that this was all written by an agent and take it literally. But the only parts I really wrote were the open code muse, the minimum requirements, and this message here.
