@@ -16,6 +16,8 @@ python3 -m http.server 8000
 
 then visit <http://localhost:8000>.
 
+Alternatively, if you have [r-host](https://github.com/Zakii360/r-host) installed, run `r-host . 8000` from the repository root instead.
+
 ### Controls
 
 | Key | Action |
