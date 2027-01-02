@@ -6,4 +6,6 @@
 
 2. Add a turning radius setting in settings. You should be able to modify this value, higher makes cars make sharp turns, lower makes them not. Pretty self explanatory. Difficulty-Easy Recommended Recommended Qwen3.8 Flash Level Model or better to complete this.
 
+3. Remove vibe coded and lazy looking UI, all the glowing letters, glowing hover effects look vibe coded, still have hover effects and glowing letters, just tone it down a bit. Difficulty-SuperEasy Recommended Qwen3.6-35B-A3B level Model to accomplish.
+
 ## Completed
