@@ -22,11 +22,11 @@
 
 ## Completed
 
-2. Add a turning radius setting in settings. You should be able to modify this value, higher makes cars make sharp turns, lower makes them not. Pretty self explanatory. Difficulty-Easy Recommended Recommended Qwen3.8 Flash Level Model or better to complete this.
+1. Add a turning radius setting in settings. You should be able to modify this value, higher makes cars make sharp turns, lower makes them not. Pretty self explanatory. Difficulty-Easy Recommended Recommended Qwen3.8 Flash Level Model or better to complete this.
 
-4. Add the ability to turn off Crash detection in settings. I notice every time you crash it gives a little thing like "Impact" or "Catastrophic", add a setting to disable this. Difficulty-Medium Recommended Mistal 5 Nano Level model or better.
+2. Add the ability to turn off Crash detection in settings. I notice every time you crash it gives a little thing like "Impact" or "Catastrophic", add a setting to disable this. Difficulty-Medium Recommended Mistal 5 Nano Level model or better.
 
-8. Removed the extra main-menu descriptive text and soft-body kicker, and removed the left-side dark fade.
+3. Removed the extra main-menu descriptive text and soft-body kicker, and removed the left-side dark fade.
 
 
 ## Ideas
