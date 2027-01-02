@@ -239,7 +239,7 @@ addEventListener('keydown', (e) => {
     case 'KeyX': toggleHover(); break;
     case 'Enter': recover(); break;
     case 'KeyT': if (online()) flashHint('No slow-mo online'); else S.slowmo = !S.slowmo; break;
-    case 'KeyC': S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); break;
+    case 'KeyC': nextCam(); break;
     case 'KeyM': sound.setMuted(!sound.muted); flashHint(sound.muted ? 'Sound off' : 'Sound on'); showVol(); break;
     case 'KeyP': if (!online()) S.paused = !S.paused; break;
     case 'KeyO': toggleMp(); break;
@@ -315,7 +315,7 @@ function doAct(a) {
   if (a === 'slow') { if (online()) flashHint('No slow-mo online'); else S.slowmo = !S.slowmo; }
   if (a === 'recover') recover();
   if (a === 'view') flashHint(`View: ${renderer.cycleView()}`);
-  if (a === 'cam') { S.camMode = S.camMode === 'chase' ? 'orbit' : S.camMode === 'orbit' ? 'cinema' : 'chase'; S.orbit = 0; flashHint(`Camera: ${S.camMode}`); }
+  if (a === 'cam') nextCam();
 }
 // settings panel: one button on the dash instead of listing everything there
 function toggleSettings(show = !$('settings').classList.contains('show')) {
@@ -685,6 +685,16 @@ function showToast(im) {
 // ---------------- camera ----------------
 function angLerp(a, b, t) { let d = ((b - a + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; return a + d * t; }
 
+// C (or the camera button) steps through these
+const CAMS = [['chase', 'chase'], ['side', 'side (shows the car\'s side, looks into the turn)'], ['low', 'low chase'], ['bumper', 'bumper'],
+  ['orbit', 'orbit (drag to look round)'], ['top', 'overhead'], ['cinema', 'cinema']];
+function nextCam() {
+  const i = CAMS.findIndex((c) => c[0] === S.camMode);
+  const [mode, label] = CAMS[(i + 1) % CAMS.length];
+  S.camMode = mode; S.orbit = 0;
+  flashHint(`Camera: ${label}`);
+}
+
 function updateCamera(realDt) {
   const p = S.player, cam = renderer.cam;
   if (!S.started) {
@@ -704,6 +714,54 @@ function updateCamera(realDt) {
   const kt = 1 - Math.exp(-realDt * 14);
   T.x += (p.pos.x - T.x) * kt; T.y += (p.pos.y - T.y) * (1 - Math.exp(-realDt * 6)); T.z += (p.pos.z - T.z) * kt;
   const pos = T;
+  // the car's heading, flattened, and how fast it's turning (+ = to its right), smoothed
+  const fl = Math.hypot(p.f.x, p.f.z) || 1, fx = p.f.x / fl, fz = p.f.z / fl, rx = -fz, rz = fx; // (right = forward turned clockwise)
+  const C = S.camX || (S.camX = { fx, fz, turn: 0, side: 1, s: 0 });
+  const turnNow = realDt > 0 ? ((fx - C.fx) * rx + (fz - C.fz) * rz) / realDt : 0;
+  C.fx = fx; C.fz = fz;
+  C.turn += (Math.max(-3, Math.min(3, turnNow)) - C.turn) * (1 - Math.exp(-realDt * 4));
+  const snap = (x, y, z, k) => { cam.x += (x - cam.x) * k; cam.y += (y - cam.y) * k; cam.z += (z - cam.z) * k; };
+  if (S.camMode === 'side') {
+    // off to the outside of the turn, so you see the car's flank, looking ahead into the turn. It holds
+    // its side down a straight, and swings round behind the car to the other side when the turns change
+    if (Math.abs(C.turn) > 0.12 && p.speedAbs > 3) C.side = C.turn > 0 ? -1 : 1;
+    C.s += (C.side - C.s) * (1 - Math.exp(-realDt * 1.6));
+    const a = C.s * (1.05 + Math.min(0.35, Math.abs(C.turn) * 0.3)); // 60-80 degrees round from behind
+    const d = 6.2 + p.speedAbs * 0.04;
+    const ox = -fx * Math.cos(a) + rx * Math.sin(a), oz = -fz * Math.cos(a) + rz * Math.sin(a);
+    snap(pos.x + ox * d, Math.max(0.6, pos.y + 1.5), pos.z + oz * d, 1 - Math.exp(-realDt * 6));
+    // aim ahead of the car, and further round into the turn the harder it turns
+    const lead = 2 + Math.min(4, p.speedAbs * 0.15), into = Math.max(-3.5, Math.min(3.5, C.turn * 3));
+    const tx = pos.x + fx * lead + rx * into, tz = pos.z + fz * lead + rz * into;
+    const A = S.camAim || (S.camAim = { x: tx, z: tz });
+    const ka = 1 - Math.exp(-realDt * 5);
+    A.x += (tx - A.x) * ka; A.z += (tz - A.z) * ka;
+    cam.tx = A.x; cam.ty = pos.y + 0.5; cam.tz = A.z;
+    renderer.shake *= Math.pow(0.02, realDt);
+    return;
+  }
+  if (S.camMode === 'bumper' || S.camMode === 'low' || S.camMode === 'top') {
+    const half = (p.model && p.model.halfLen) || 2.2;
+    // (bumper and low chase ride on the car itself: the smoothed follow point trails a fast car by metres)
+    const P = S.camMode === 'top' ? pos : p.pos;
+    if (S.camMode === 'bumper') {
+      // just ahead of the front bumper, at headlight height, looking down the road
+      snap(P.x + fx * (half + 0.25), P.y + 0.25, P.z + fz * (half + 0.25), 1);
+      cam.tx = P.x + fx * 30; cam.ty = P.y + 0.1; cam.tz = P.z + fz * 30;
+    } else if (S.camMode === 'low') {
+      // close behind and down by the road
+      const d = half + 2.6;
+      // (aimed a tenth of a second ahead, which cancels the easing's lag so it holds its distance at speed)
+      snap(P.x - fx * d + p.vel.x * 0.1, Math.max(0.35, P.y - 0.05), P.z - fz * d + p.vel.z * 0.1, 1 - Math.exp(-realDt * 10));
+      cam.tx = P.x + fx * 6; cam.ty = P.y + 0.45; cam.tz = P.z + fz * 6;
+    } else {
+      // high above, a little behind, the car's forward up the screen
+      snap(P.x - fx * 7, P.y + 24, P.z - fz * 7, 1 - Math.exp(-realDt * 5));
+      cam.tx = P.x + fx * 3; cam.ty = P.y; cam.tz = P.z + fz * 3;
+    }
+    renderer.shake *= Math.pow(0.02, realDt);
+    return;
+  }
   if (S.camMode === 'cinema') {
     // fixed tripod that relocates when the car gets far away
     if (!S.tripod || Math.hypot(S.tripod.x - pos.x, S.tripod.z - pos.z) > 45) {

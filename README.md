@@ -29,7 +29,7 @@ then visit <http://localhost:8000>.
 | Enter | back on your wheels (in a race: back on the track) |
 | 1 – 9, 0, − | pick scenario (or the MAP button) |
 | T | slow motion |
-| C | camera: chase / orbit / cinema |
+| C | camera: chase / side (shows the flank, looks into the turn) / low chase / bumper / orbit / overhead / cinema |
 | V | view: model / x-ray / wires |
 | B | switch car (14 cars: Phoenix, Kiri, Fairheaven, Illinois, Negotiator, Riverside, Roadster, Colby, Duke, Maureen, Cheetah, Rancher, Interceptor, Canyon) |
 | F | truss detail: standard / fine (saved between visits) |
