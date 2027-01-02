@@ -38,6 +38,7 @@ const S = {
   camYaw: 0, orbit: 0, pitch: 0.32, dist: 10, menuOrbit: 0.65,
   dragging: false,
   hist: [], impact: null,
+  shakeTimes: [], shakeLocked: false, lastCrash: -Infinity, shakeClock: 0,
   started: false,
   net: null, spawn: null,
 };
@@ -86,6 +87,10 @@ function load(i) {
   S.fx.length = 0;
   S.hist.length = 0;
   S.impact = null;
+  S.shakeTimes.length = 0;
+  S.shakeLocked = false;
+  S.lastCrash = -Infinity;
+  S.shakeClock = 0;
   S.autoSlow = 0;
   S.orbit = 0;
   const p = S.player;
@@ -403,6 +408,7 @@ function timeScale() { if (online()) return 1; return S.slowmo ? 0.2 : S.autoSlo
 // advance the game by dt seconds of game time (a whole number of physics substeps)
 function tick(dt, realDt = dt) {
   const ts = timeScale();
+  S.shakeClock += realDt;
   const p = S.player;
   const c = p.ctrl;
   c.throttle = Math.max(keys.has('up') ? 1 : 0, analog.throttle);
@@ -473,9 +479,34 @@ function updateCity(dt) {
   }
 }
 
+// Camera shake from crashes: at most SHAKE_MAX_PER_SEC shakes in any rolling
+// second, then shake is off until the player has gone SHAKE_QUIET seconds without
+// a crash. Without this, clipping into another car shakes the camera every tick.
+const SHAKE_MAX_PER_SEC = 4;
+const SHAKE_WINDOW = 1;
+const SHAKE_QUIET = 5.5;
+function crashShake(k) {
+  const now = S.shakeClock;
+  if (S.shakeLocked && now - S.lastCrash >= SHAKE_QUIET) {
+    S.shakeLocked = false;
+    S.shakeTimes.length = 0;
+  }
+  if (k <= 0) return;
+  S.lastCrash = now;
+  if (S.shakeLocked) return;
+  while (S.shakeTimes.length && now - S.shakeTimes[0] >= SHAKE_WINDOW) S.shakeTimes.shift();
+  if (S.shakeTimes.length >= SHAKE_MAX_PER_SEC) {
+    S.shakeLocked = true;
+    S.shakeTimes.length = 0;
+    return;
+  }
+  S.shakeTimes.push(now);
+  renderer.shake = Math.max(renderer.shake, k * 0.6);
+}
+
 function handleEvents(ts) {
   const ev = S.world.events;
-  let strongest = 0;
+  let strongest = 0, playerK = 0;
   for (const e of ev) {
     if (e.type === 'snap') { spawnSparks(e, 4, 6); continue; }
     if (e.type === 'detach') { spawnSparks(e, 10, 5); puff(e, 'dust', 6, 2); debris(e, 8, 4); sound.crash(0.5, ts); continue; }
@@ -483,10 +514,11 @@ function handleEvents(ts) {
     strongest = Math.max(strongest, k);
     spawnSparks(e, 2 + Math.floor(k * 10), 4 + e.speed * 0.4);
     if (e.speed > 9) { puff(e, 'dust', 1 + Math.floor(k * 5), 1.5 + k * 3); debris(e, Math.floor(k * 7), 3 + e.speed * 0.2); }
-    if (e.body === S.player.body || e.other === S.player.body) renderer.shake = Math.max(renderer.shake, k * 0.6);
+    if (e.body === S.player.body || e.other === S.player.body) playerK = Math.max(playerK, k);
   }
   if (strongest > 0) sound.crash(strongest, ts);
   ev.length = 0;
+  crashShake(playerK);
 }
 
 function spawnSparks(e, n, spd) {

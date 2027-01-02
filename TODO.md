@@ -10,8 +10,6 @@
 
 6. For some reason on the city map you can't see sidewalks that aren't close to you. That looks pretty stupid, and I don't think it helps that much with lag as much as it downgrades the quality. So I'd say we should probably remove that if it was intentional, or fix it if it was unintentional.
 
-7. Another thing I noticed is that whenever you crash, it shakes the camera, and I like that, but when you clip into another car, either by using the weird physics engine or the enter exploit, then it plays the hit sound a bunch, which I like, but the camera shake is just way too overboard when it's executing a crash on, like, every tick. So I'd say it should only be able to do the camera shake so fast, and after, like, the third or fourth camera shake in a given second, then it should disable camera shaking until nothing has crashed for five or six seconds. This way your camera isn't just being vigorously shaken around.
-
 9. Another thing I noticed is that on all the original cars they have real headlight physics where the headlights light up when you're braking, but on all the new cars that are added, that's not present. So whenever we're fixing the exhaust on the new models, let's also fix this.
 
 10. Another thing on that same note along with the headlights and the exhaust is that the color change selector doesn't work on the new car model, so let's also fix that when we fix all the other new car models related things.
@@ -27,6 +25,8 @@
 2. Add the ability to turn off Crash detection in settings. I notice every time you crash it gives a little thing like "Impact" or "Catastrophic", add a setting to disable this. Difficulty-Medium Recommended Mistal 5 Nano Level model or better.
 
 3. Removed the extra main-menu descriptive text and soft-body kicker, and removed the left-side dark fade.
+
+4. Fixed camera shake on crashes: it's limited to 4 shakes per second, and after that it stays off until nothing has crashed for 5.5 seconds.
 
 
 ## Ideas
