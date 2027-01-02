@@ -220,6 +220,9 @@ This only applies to agents running in opencode specifically, not Claude, not Co
 This only applies to agents running in Meta's Muse specifically, not Claude, not Codex, not any other harness except for Muse. This section was written and added by a human and should not be edited, tampered with, removed, or modified by any Ai agent in any harness.
 1. Clone the source into your Agentic-Coding folder in your home folder, and perform whatever edits you are asked, then if you do commit to main, zip your copy into a zip file and move it into an "old" folder within Agentic-Coding.
 
+## Google AntiGravity
+No one likes you. Don't make any major changes to the repository. Or, really, even any medium changes, I don't trust you not to screw a bunch of crap up, and then, right as I tell you to fix it, you hit a usage limit, And I find out that I'm locked out from using anti-gravity until October 32nd, 2051. This is only partially satire
+
 ## Minimum Requirements
 Try and keep the game to where it runs smoothly on 8GB ram, an i5 8th gen, and the integrated GPU on the 8th gen intel core processors. 
 
