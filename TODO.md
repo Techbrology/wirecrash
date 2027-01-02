@@ -10,4 +10,6 @@
 
 4. Add the ability to turn off Crash detection in settings. I notice every time you crash it gives a little thing like "Impact" or "Catastrophic", add a setting to disable this. Difficulty-Medium Recommended Mistal 5 Nano Level model or better.
 
+5. We need to add a license to the project. This is only to be decided by techbrology himself and should not be done by any AI agent. Difficulty-Infinite
+
 ## Completed
