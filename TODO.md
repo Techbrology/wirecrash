@@ -8,7 +8,7 @@
 
 5. We need to add a license to the project. This is only to be decided by techbrology himself and should not be done by any AI agent. Difficulty-Infinite
 
-6. For some reason on the city map you can't see sidewalks that aren't close to you. That looks pretty stupid, and I don't think it helps that much with lag as much as it downgrades the quality. So I'd say we should probably remove that if it was intentional, or fix it if it was unintentional.
+6. For some reason on the city map you can't see sidewalks that aren't close to you. That looks pretty stupid, and I don't think it helps that much with lag as much as it downgrades the quality. So I'd say we should probably remove that if it was intentional, or fix it if it was unintentional. I feel like this could be because browsers have less precision for further away objects causing Z fighting, or it could be some stupid wannabe render distance attempt.
 
 9. Another thing I noticed is that on all the original cars they have real headlight physics where the headlights light up when you're braking, but on all the new cars that are added, that's not present. So whenever we're fixing the exhaust on the new models, let's also fix this.
 
