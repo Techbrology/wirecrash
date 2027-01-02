@@ -35,3 +35,7 @@ So far we haven't completed anything. Remove this line once we've actually picke
 7. Currently, whenever I play the game, my graphics card is only a 50% usage. The game runs fine, but if we could squeeze some extra performance out of that, that'd be nice. But I'm also pretty sure this might be a browser limitation, which is why I'm marking this as an idea rather than a glitch. It's worth noting I have the 8GB RX 580.
 
 8. We were also thinking about splitting the game up into many, many different files and privating the GitHub repository to sort of make it closed source and harder to clone. This probably won't happen unless the project moves extremely far with the coming months.
+
+9. This might be hard to implement because it would increase the amount of load on the server having to serve out the files, and it would inflate the size of the repository, but I was wondering if we could get more textures throughout the maps. It feels like all the textures are just SVGs and sort of hallucinated, so I think it would be nice if we could get some actual textures that look good so it can match the textures on the cars.
+
+10. Also, I'm pretty sure the specular and depth maps came with the original models. I'm not sure if that's implemented in the game, but if it's possible to implement and it isn't already implemented, then I think we should go do that.
