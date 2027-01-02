@@ -213,6 +213,7 @@ This only applies to agents running in opencode specifically, not Claude, not Co
 3. Don't mess with the global opencode.jsonc when your working on this project, if you need to edit it, copy the global one into the project dir to create a local one, and edit the local one.
 4. You edit AGENTS.md don't mess with CLAUDE.md if it exists.
 5. If you need to model things in a 3D space, download the open source tool "Sculta" and spin up 1 sequential subagent per object, instructing it to use Sculta to model the object you need, and then importing it into the project, rather than hallucinating some random object.
+6. Don't forget to use subagents.
 
 
 ## Muse only
