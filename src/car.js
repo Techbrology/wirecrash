@@ -15,6 +15,7 @@ const FINE_DEFAULT = refineLattice(DEFAULT_LATTICE);
 
 export const SOFTNESS = { value: 0.40 };
 export const FINE_COMPLIANCE = { value: 1.0 };
+export const TURN_RADIUS = { value: 100 };
 // truss detail: 'std' (3x2x5 box) or 'fine' (5x3x9 box, ~3x the beams)
 export const DETAIL = { value: 'std' };
 
@@ -690,7 +691,8 @@ export class Car {
   // full lock at the current speed (radians)
   steerLock() {
     const v = Math.max(4, Math.abs(this.speed));
-    return Math.min(TUNE.maxSteer, (this.wheelbase * TUNE.mu * GRAVITY) / (v * v) + TUNE.peakSlip * 1.15);
+    const lock = (this.wheelbase * TUNE.mu * GRAVITY) / (v * v) + TUNE.peakSlip * 1.15;
+    return Math.min(TUNE.maxSteer, lock * (TURN_RADIUS.value / 100));
   }
 
   // how far bent wheels steer the car on their own (front toe steers, rear toe counter-steers)

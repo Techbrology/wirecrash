@@ -4,11 +4,7 @@
 
 1. Fix exhaust on new car models. Recently, A lot of new car models were added to the game, and on the old models, the sparks were coming out of the exhaust pipe, this was never added to the new car models. So the sparks just shoot out the trunk on the new car models, so look at the old car models for reference, and find the EXISTING exhaust pipes on the added cars, (not adding new ones) and making the sparks go from there. For cars that don't have exhaust pipes or it makes no scene to have the sparks fly from there (like if it was facing in front or was mounted above the car), simply leave it as is. Difficulty-Medium Recommended Deepseek V4.1 Flash 1214 Level Model or equivalent to accomplish this.
 
-2. Add a turning radius setting in settings. You should be able to modify this value, higher makes cars make sharp turns, lower makes them not. Pretty self explanatory. Difficulty-Easy Recommended Recommended Qwen3.8 Flash Level Model or better to complete this.
-
 3. Remove vibe coded and lazy looking UI, all the glowing letters, glowing hover effects look vibe coded, still have hover effects and glowing letters, just tone it down a bit. Difficulty-SuperEasy Recommended Qwen3.6-35B-A3B level Model to accomplish.
-
-4. Add the ability to turn off Crash detection in settings. I notice every time you crash it gives a little thing like "Impact" or "Catastrophic", add a setting to disable this. Difficulty-Medium Recommended Mistal 5 Nano Level model or better.
 
 5. We need to add a license to the project. This is only to be decided by techbrology himself and should not be done by any AI agent. Difficulty-Infinite
 
@@ -25,6 +21,10 @@
 12. Another thing I'd like is if we take the main menu text and make it a bit larger on the screen on the main menu, and also the buttons, I'd also like that to be made quite a bit larger, so on large monitors it doesn't have issues. Make sure to keep it to where it doesn't look weird on small monitors or low resolution devices as well.
 
 ## Completed
+
+2. Add a turning radius setting in settings. You should be able to modify this value, higher makes cars make sharp turns, lower makes them not. Pretty self explanatory. Difficulty-Easy Recommended Recommended Qwen3.8 Flash Level Model or better to complete this.
+
+4. Add the ability to turn off Crash detection in settings. I notice every time you crash it gives a little thing like "Impact" or "Catastrophic", add a setting to disable this. Difficulty-Medium Recommended Mistal 5 Nano Level model or better.
 
 8. Removed the extra main-menu descriptive text and soft-body kicker, and removed the left-side dark fade.
 

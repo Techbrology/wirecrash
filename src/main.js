@@ -1,6 +1,6 @@
 import { World } from './physics.js';
 import { SCENARIOS, PLAYER, MODEL_NAMES } from './scenarios.js';
-import { SOFTNESS, DETAIL } from './car.js';
+import { SOFTNESS, DETAIL, TURN_RADIUS } from './car.js';
 import { Renderer } from './render3d.js';
 import { loadModels, MODEL_INFO } from './models.js';
 import { Sound } from './audio.js';
@@ -647,6 +647,10 @@ function updateFx(dt) {
 
 // G-force tracking on the player
 function trackImpact(dt, ts) {
+  if (!crashDetection) {
+    S.impact = null;
+    return;
+  }
   const v = S.player.vel;
   S.hist.push({ x: v.x, y: v.y, z: v.z, s: Math.hypot(v.x, v.z), dt });
   let total = 0;
@@ -995,6 +999,20 @@ volEl.addEventListener('change', () => volEl.blur());
 volEl.addEventListener('pointerup', () => volEl.blur());
 softEl.addEventListener('pointerup', () => softEl.blur());
 
+// turning radius (persists): higher values allow sharper steering
+const turnRadiusEl = $('turn-radius');
+const savedTurnRadius = parseInt(localStorage.getItem('wirecrash.turnRadius'), 10);
+if (!isNaN(savedTurnRadius)) TURN_RADIUS.value = Math.max(50, Math.min(150, savedTurnRadius));
+turnRadiusEl.value = String(TURN_RADIUS.value);
+$('turnradiusval').textContent = String(TURN_RADIUS.value);
+turnRadiusEl.addEventListener('input', () => {
+  TURN_RADIUS.value = parseInt(turnRadiusEl.value, 10);
+  $('turnradiusval').textContent = turnRadiusEl.value;
+  localStorage.setItem('wirecrash.turnRadius', turnRadiusEl.value);
+});
+turnRadiusEl.addEventListener('change', () => turnRadiusEl.blur());
+turnRadiusEl.addEventListener('pointerup', () => turnRadiusEl.blur());
+
 // alternate keyboard layout: Control replaces Space as the drift/brake key
 const altControlsEl = $('alt-controls');
 function updateAlternateControlsUI() {
@@ -1011,6 +1029,17 @@ altControlsEl.addEventListener('click', () => {
   altControlsEl.blur();
 });
 updateAlternateControlsUI();
+let crashDetection = localStorage.getItem('wirecrash.crashDetection') !== '0';
+const crashDetectionEl = $('crash-detection');
+const updateCrashDetectionUI = () => { crashDetectionEl.setAttribute('aria-checked', String(crashDetection)); crashDetectionEl.classList.toggle('on', crashDetection); };
+crashDetectionEl.addEventListener('click', () => {
+  crashDetection = !crashDetection;
+  localStorage.setItem('wirecrash.crashDetection', crashDetection ? '1' : '0');
+  if (!crashDetection) { S.impact = null; $('toast').classList.remove('show'); }
+  updateCrashDetectionUI();
+  crashDetectionEl.blur();
+});
+updateCrashDetectionUI();
 const autoResEl = $('auto-res');
 const updateAutoResUI = () => { autoResEl.setAttribute('aria-checked', String(autoRes)); autoResEl.classList.toggle('on', autoRes); };
 autoResEl.addEventListener('click', () => {
