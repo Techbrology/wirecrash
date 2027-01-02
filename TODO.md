@@ -16,6 +16,8 @@
 
 7. Another thing I noticed is that whenever you crash, it shakes the camera, and I like that, but when you clip into another car, either by using the weird physics engine or the enter exploit, then it plays the hit sound a bunch, which I like, but the camera shake is just way too overboard when it's executing a crash on, like, every tick. So I'd say it should only be able to do the camera shake so fast, and after, like, the third or fourth camera shake in a given second, then it should disable camera shaking until nothing has crashed for five or six seconds. This way your camera isn't just being vigorously shaken around.
 
+8. Also, what is this random vibe coded text on the main menu, It's over here talking about some crap like every car is rigged like this and above the Wirecrash title it says like soft body wireframe simulator. That's just completely unnecessary text that we don't need that can be removed, and I would like it removed to clean up the main menu. I would also like the dark fade on the left side of the screen removed off the main menu.
+
 ## Completed
 
 So far we haven't completed anything. Remove this line once we've actually picked our butts up and done something.
