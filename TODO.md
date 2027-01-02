@@ -16,7 +16,7 @@
 
 ## Completed
 
-
+So far we haven't completed anything. Remove this line once we've actually picked our butts up and done something.
 
 
 ## Ideas
