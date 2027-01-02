@@ -8,4 +8,6 @@
 
 3. Remove vibe coded and lazy looking UI, all the glowing letters, glowing hover effects look vibe coded, still have hover effects and glowing letters, just tone it down a bit. Difficulty-SuperEasy Recommended Qwen3.6-35B-A3B level Model to accomplish.
 
+4. Add the ability to turn off Crash detection in settings. I notice every time you crash it gives a little thing like "Impact" or "Catastrophic", add a setting to disable this. Difficulty-Medium Recommended Mistal 5 Nano Level model or better.
+
 ## Completed
