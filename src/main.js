@@ -1002,12 +1002,12 @@ softEl.addEventListener('pointerup', () => softEl.blur());
 // turning radius (persists): higher values allow sharper steering
 const turnRadiusEl = $('turn-radius');
 const savedTurnRadius = parseInt(localStorage.getItem('wirecrash.turnRadius'), 10);
-if (!isNaN(savedTurnRadius)) TURN_RADIUS.value = Math.max(50, Math.min(150, savedTurnRadius));
+if (!isNaN(savedTurnRadius)) TURN_RADIUS.value = Math.max(+turnRadiusEl.min, Math.min(+turnRadiusEl.max, savedTurnRadius));
 turnRadiusEl.value = String(TURN_RADIUS.value);
-$('turnradiusval').textContent = String(TURN_RADIUS.value);
+$('turnradiusval').textContent = `${TURN_RADIUS.value}%`;
 turnRadiusEl.addEventListener('input', () => {
   TURN_RADIUS.value = parseInt(turnRadiusEl.value, 10);
-  $('turnradiusval').textContent = turnRadiusEl.value;
+  $('turnradiusval').textContent = `${turnRadiusEl.value}%`;
   localStorage.setItem('wirecrash.turnRadius', turnRadiusEl.value);
 });
 turnRadiusEl.addEventListener('change', () => turnRadiusEl.blur());

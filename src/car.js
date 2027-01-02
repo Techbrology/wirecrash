@@ -537,7 +537,7 @@ export class Car {
     // countersteer: when the tail is out, let the wheels point along the slide
     const V = this.vel, vf = V.x * this.f.x + V.y * this.f.y + V.z * this.f.z, vr = V.x * this.r.x + V.y * this.r.y + V.z * this.r.z;
     const beta = Math.abs(vf) > 3 ? Math.atan2(vr, Math.abs(vf)) : 0;
-    if (this.ctrl.steer * beta < 0) lock = Math.min(TUNE.maxSteer, lock + Math.abs(beta));
+    if (this.ctrl.steer * beta < 0) lock = Math.min(TUNE.maxSteer * (TURN_RADIUS.value / 100), lock + Math.abs(beta));
     const target = this.ctrl.steer * lock;
     this.steerAngle += (target - this.steerAngle) * Math.min(1, dt * 10);
     for (const w of this.wheels) { w.spin += (this.speed * dt) / w.node.r; this.measureToe(w, dt); }
@@ -692,7 +692,7 @@ export class Car {
   steerLock() {
     const v = Math.max(4, Math.abs(this.speed));
     const lock = (this.wheelbase * TUNE.mu * GRAVITY) / (v * v) + TUNE.peakSlip * 1.15;
-    return Math.min(TUNE.maxSteer, lock * (TURN_RADIUS.value / 100));
+    return Math.min(TUNE.maxSteer, lock) * (TURN_RADIUS.value / 100);
   }
 
   // how far bent wheels steer the car on their own (front toe steers, rear toe counter-steers)

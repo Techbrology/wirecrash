@@ -89,7 +89,10 @@
   #fuelbar.on { background: #ffd23a; box-shadow: 0 0 10px #ff8a1f; }
   #intbar { height: 100%; width: 100%; background: var(--cyan); transition: width 0.15s, background 0.3s; box-shadow: 0 0 10px currentColor; }
 
-  #soft, #vol { pointer-events: auto; width: 100%; margin: 6px 0 0; accent-color: var(--cyan); cursor: pointer; }
+  #soft, #turn-radius, #vol { pointer-events: auto; width: 100%; margin: 6px 0 0; accent-color: var(--cyan); cursor: pointer; }
+  .slider-ends { display: flex; justify-content: space-between; gap: 12px; margin-top: 3px; color: var(--dim); font-size: 9px; line-height: 1.35; letter-spacing: 0.03em; }
+  .slider-ends span { width: 50%; }
+  .slider-ends span:last-child { text-align: right; }
   #cars { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 5px; }
   #cars button { pointer-events: auto; font: inherit; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); background: rgba(255,255,255,0.05); border: 1px solid var(--line); padding: 5px 4px; border-radius: 3px; cursor: pointer; }
   #cars button.on, .seg button.on { border-color: var(--cyan); color: var(--cyan); }
@@ -308,8 +311,9 @@
     <div id="detail" class="seg"><button data-d="std">STANDARD</button><button data-d="fine">FINE</button></div>
     <div class="label"><span>SOFTNESS</span><span id="softval">40</span></div>
     <input id="soft" type="range" min="0" max="100" value="40">
-    <div class="label"><span>TURNING RADIUS</span><span id="turnradiusval">100</span></div>
-    <input id="turn-radius" type="range" min="50" max="150" value="100">
+    <div class="label"><span>TURNING RADIUS</span><span id="turnradiusval">100%</span></div>
+    <input id="turn-radius" type="range" min="10" max="300" value="100" aria-label="Turning radius response">
+    <div class="slider-ends"><span>My inputs are a suggestion, not a right</span><span>I have complete and total control over the vehicle</span></div>
     <div class="label"><span>VOLUME</span><span id="volval">50</span></div>
     <input id="vol" type="range" min="0" max="100" value="50">
     <div class="label"><span>SHADOWS</span></div>
