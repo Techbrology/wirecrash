@@ -22,6 +22,8 @@
 
 11. It also feels like the brakes are more of a drift button than actual brakes. They don't stop you enough to actually feel like brakes. So let's make the brakes quite a bit more powerful, so that it's more brake than just a drift button. You should still be able to drift with it though.
 
+12. Another thing I'd like is if we take the main menu text and make it a bit larger on the screen on the main menu, and also the buttons, I'd also like that to be made quite a bit larger, so on large monitors it doesn't have issues. Make sure to keep it to where it doesn't look weird on small monitors or low resolution devices as well.
+
 ## Completed
 
 8. Removed the extra main-menu descriptive text and soft-body kicker, and removed the left-side dark fade.
