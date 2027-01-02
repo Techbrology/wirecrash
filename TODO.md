@@ -30,4 +30,8 @@ So far we haven't completed anything. Remove this line once we've actually picke
 
 5. I also noticed that if you press enter mid-collision, your car blows up in this huge thing that's really satisfying to watch. I know it's technically a glitch and should be removed, but it's so fun to use, I think we might just call it a feature and call that a day. Whether we want to remove it or keep it is up to Techbrology.
 
-6. We were also thinking about splitting the game up into many, many different files and privating the GitHub repository to sort of make it closed source and harder to clone. This probably won't happen unless the project moves extremely far with the coming months.
+6. I was also wondering if we could create a more depth .md file aside from agents.md to help with keeping track of what all the different files do. If we do end up splitting it into a bunch of different parts.
+
+7. Currently, whenever I play the game, my graphics card is only a 50% usage. The game runs fine, but if we could squeeze some extra performance out of that, that'd be nice. But I'm also pretty sure this might be a browser limitation, which is why I'm marking this as an idea rather than a glitch. It's worth noting I have the 8GB RX 580.
+
+8. We were also thinking about splitting the game up into many, many different files and privating the GitHub repository to sort of make it closed source and harder to clone. This probably won't happen unless the project moves extremely far with the coming months.
