@@ -16,8 +16,6 @@
 
 7. Another thing I noticed is that whenever you crash, it shakes the camera, and I like that, but when you clip into another car, either by using the weird physics engine or the enter exploit, then it plays the hit sound a bunch, which I like, but the camera shake is just way too overboard when it's executing a crash on, like, every tick. So I'd say it should only be able to do the camera shake so fast, and after, like, the third or fourth camera shake in a given second, then it should disable camera shaking until nothing has crashed for five or six seconds. This way your camera isn't just being vigorously shaken around.
 
-8. Also, what is this random vibe coded text on the main menu, It's over here talking about some crap like every car is rigged like this and above the Wirecrash title it says like soft body wireframe simulator. That's just completely unnecessary text that we don't need that can be removed, and I would like it removed to clean up the main menu. I would also like the dark fade on the left side of the screen removed off the main menu.
-
 9. Another thing I noticed is that on all the original cars they have real headlight physics where the headlights light up when you're braking, but on all the new cars that are added, that's not present. So whenever we're fixing the exhaust on the new models, let's also fix this.
 
 10. Another thing on that same note along with the headlights and the exhaust is that the color change selector doesn't work on the new car model, so let's also fix that when we fix all the other new car models related things.
@@ -26,7 +24,7 @@
 
 ## Completed
 
-So far we haven't completed anything. Remove this line once we've actually picked our butts up and done something.
+8. Removed the extra main-menu descriptive text and soft-body kicker, and removed the left-side dark fade.
 
 
 ## Ideas
