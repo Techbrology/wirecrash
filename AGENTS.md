@@ -211,3 +211,4 @@ This only applies to agents running in opencode specifically, not Claude, not Co
 1. One subagent rule. We do NOT run parallel subagents in opencode, ONE at a time, never more than one. This does not apply to claude or codex or any other harness.
 2. Don't ever kill processes by name when running servers, if you use Cloudflared to host the game, and you want to end it, you kill that one, not just any process with the name "CloudFlare" in its name.
 3. Don't mess with the global opencode.jsonc when your working on this project, if you need to edit it, copy the global one into the project dir to create a local one, and edit the local one.
+4. You edit AGENTS.md don't mess with CLAUDE.md if it exists.
