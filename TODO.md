@@ -20,6 +20,7 @@
 
 9. Another thing I noticed is that on all the original cars they have real headlight physics where the headlights light up when you're braking, but on all the new cars that are added, that's not present. So whenever we're fixing the exhaust on the new models, let's also fix this.
 
+10. Another thing on that same note along with the headlights and the exhaust is that the color change selector doesn't work on the new car model, so let's also fix that when we fix all the other new car models related things.
 ## Completed
 
 So far we haven't completed anything. Remove this line once we've actually picked our butts up and done something.
