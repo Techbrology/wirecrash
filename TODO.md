@@ -4,5 +4,6 @@
 
 1. Fix exhaust on new car models. Recently, A lot of new car models were added to the game, and on the old models, the sparks were coming out of the exhaust pipe, this was never added to the new car models. So the sparks just shoot out the trunk on the new car models, so look at the old car models for reference, and find the EXISTING exhaust pipes on the added cars, (not adding new ones) and making the sparks go from there. For cars that don't have exhaust pipes or it makes no scene to have the sparks fly from there (like if it was facing in front or was mounted above the car), simply leave it as is.
 
+2. Add a turning radius setting in settings. You should be able to modify this value, higher makes cars make sharp turns, lower makes them not. Pretty self explanatory.
 
 ## Completed
