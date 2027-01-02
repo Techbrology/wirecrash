@@ -18,6 +18,8 @@
 
 8. Also, what is this random vibe coded text on the main menu, It's over here talking about some crap like every car is rigged like this and above the Wirecrash title it says like soft body wireframe simulator. That's just completely unnecessary text that we don't need that can be removed, and I would like it removed to clean up the main menu. I would also like the dark fade on the left side of the screen removed off the main menu.
 
+9. Another thing I noticed is that on all the original cars they have real headlight physics where the headlights light up when you're braking, but on all the new cars that are added, that's not present. So whenever we're fixing the exhaust on the new models, let's also fix this.
+
 ## Completed
 
 So far we haven't completed anything. Remove this line once we've actually picked our butts up and done something.
