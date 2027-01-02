@@ -1,4 +1,4 @@
-## This file is a TO-DO list for things that need to be done for the repo, and should be done if instructed by the user. Each item is numbered with a dot and space like this "1. Example" with what needs to be done, there is one empty line in beetween each one, when you complete one you move it under the "Completed" Section and remove it from the to-do section. You should then commit this file with the source files. If your an agent, check what model you are by reading opencode.jsonc or Claude's config or codex, and do tasks that are your level or easier. Use the TO-DO file for official, will be added features, use the issues tab for feature requests and bug reports.
+## This file is a TO-DO list for things that need to be done for the repo, and should be done if instructed by the user. Each item is numbered with a dot and space like this "1. Example" with what needs to be done, there is one empty line in beetween each one, when you complete one you move it under the "Completed" Section and remove it from the to-do section. You should then commit this file with the source files. If your an agent, check what model you are by reading opencode.jsonc or Claude's config or codex, and do tasks that are your level or easier. Use the TO-DO file for official, will be added features, use the issues tab for feature requests and bug reports. The ideas section is for stuff that may or may not get added and is for the far future. It should not be done autonomously unless directly asked, and it does not have the required details to be done without further instruction.
 
 ## TO-DO
 
@@ -12,4 +12,22 @@
 
 5. We need to add a license to the project. This is only to be decided by techbrology himself and should not be done by any AI agent. Difficulty-Infinite
 
+6. For some reason on the city map you can't see sidewalks that aren't close to you. That looks pretty stupid, and I don't think it helps that much with lag as much as it downgrades the quality. So I'd say we should probably remove that if it was intentional, or fix it if it was unintentional.
+
 ## Completed
+
+
+
+
+## Ideas
+1. I was thinking maybe we could add a compiled C or Rust dedicated server to run the game that computes the physics and streams it to the clients. And it could just be done over local IP address and not be something for online. This would be added alongside the current multiplayer modes, not overwriting the current ones.
+
+2. I was also thinking we could add some ability to get out of your car, because currently you're just kind of locked inside the car, but I was thinking imagine if you could get out of your current car and walk around. That'd be pretty cool, but I think it'd be hard to implement, so I'll reserve this idea for the far future.
+
+3. Another idea I had was the possibility of adding helicopters and various aerial vehicles that can fly, like airplanes and helicopters. I think this would be hard to implement, and we already do have a flying system, but it'd be a cool feature nonetheless.
+
+4. I was also thinking we could probably rebuild the game in Godot or a compiled language instead of a web browser, and have it connect to the same Rust dedicated servers that we might add, and have it be cross-play with the web version. This would be extremely hard to implement, and probably isn't even possible with the current AI models that we have working on this project. But maybe in the far future, like 2028 or 2029, we could add this.
+
+5. I also noticed that if you press enter mid-collision, your car blows up in this huge thing that's really satisfying to watch. I know it's technically a glitch and should be removed, but it's so fun to use, I think we might just call it a feature and call that a day. Whether we want to remove it or keep it is up to Techbrology.
+
+6. We were also thinking about splitting the game up into many, many different files and privating the GitHub repository to sort of make it closed source and harder to clone. This probably won't happen unless the project moves extremely far with the coming months.
